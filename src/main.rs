@@ -12,8 +12,9 @@
 //!   F / D       — increase / decrease fold symmetry
 //!   G / H       — increase / decrease trefoil modulation
 //!   C           — toggle live audio capture (loopback device)
-//!   P           — cycle audio profile (Default / Rock / Classical / News)
+//!   P           — cycle audio profile (Easy Listening / Rock / Classical / News / Jazz)
 //!   M           — cycle visual theme
+//!   N           — next track (playlist)
 //!   Q           — quit
 
 mod audio;
@@ -44,69 +45,87 @@ use prefs::{Prefs, load_emoji_font};
 #[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AudioProfile {
     #[default]
-    Default,
+    EasyListening,
     Rock,
     Classical,
     News,
+    Jazz,
 }
 
 impl AudioProfile {
     /// Cycle to the next profile.
     pub fn next(self) -> Self {
         match self {
-            Self::Default => Self::Rock,
+            Self::EasyListening => Self::Rock,
             Self::Rock => Self::Classical,
             Self::Classical => Self::News,
-            Self::News => Self::Default,
+            Self::News => Self::Jazz,
+            Self::Jazz => Self::EasyListening,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Default => "Default",
+            Self::EasyListening => "Easy Listening",
             Self::Rock => "Rock",
             Self::Classical => "Classical",
             Self::News => "News",
+            Self::Jazz => "Jazz",
+        }
+    }
+
+    /// The default theme index for this profile.
+    pub fn default_theme(self) -> u32 {
+        match self {
+            Self::EasyListening => 0, // Fuzzy
+            Self::Rock => 3,          // Ocean
+            Self::Classical => 4,     // Noir
+            Self::News => 0,          // Fuzzy
+            Self::Jazz => 2, // Synthwave (or maybe Cyberpunk, sticking to Synthwave since it's atmospheric)
         }
     }
 
     /// Gain applied to raw RMS to map typical levels into 0.0–1.0.
     pub fn rms_gain(self) -> f32 {
         match self {
-            Self::Default => 3.0,
+            Self::EasyListening => 3.0,
             Self::Rock => 3.0,
             Self::Classical => 2.5,
             Self::News => 4.0,
+            Self::Jazz => 3.5, // slightly more sensitive for dynamic range
         }
     }
 
     /// EMA smoothing rate — higher adapts faster to volume changes.
     pub fn energy_avg_rate(self) -> f32 {
         match self {
-            Self::Default => 3.0,   // ~0.33s window
-            Self::Rock => 2.0,      // ~0.5s — slow, so sustained guitar becomes baseline
+            Self::EasyListening => 3.0, // ~0.33s window
+            Self::Rock => 2.0,          // ~0.5s — slow, so sustained guitar becomes baseline
             Self::Classical => 1.5, // ~0.67s — very slow, catches bowing attacks against long notes
             Self::News => 5.0,      // ~0.2s — fast, adapts to speech/silence transitions
+            Self::Jazz => 2.5,      // ~0.4s — moderate, nice for brass & upright bass
         }
     }
 
     /// How much above the running average triggers a full beat.
     pub fn onset_sensitivity(self) -> f32 {
         match self {
-            Self::Default => 2.0,
+            Self::EasyListening => 2.0,
             Self::Rock => 2.5, // higher — needs to catch drum hits above wall of guitar
             Self::Classical => 3.0, // highest — subtle bowing attacks need amplification
             Self::News => 1.5, // lower — speech doesn't have huge spikes
+            Self::Jazz => 2.2, // catches syncopated rhythms nicely
         }
     }
 
     /// Exponential decay rate — higher = punchier, faster falloff.
     pub fn beat_decay_rate(self) -> f32 {
         match self {
-            Self::Default => 16.0,
+            Self::EasyListening => 16.0,
             Self::Rock => 20.0,      // punchy — each hit is distinct
             Self::Classical => 12.0, // graceful — pulses linger to match flowing music
             Self::News => 18.0,      // crisp but not strobing — fast return without jitter
+            Self::Jazz => 14.0,      // bouncy and swinging release
         }
     }
 }
@@ -216,6 +235,8 @@ fn main() {
         .init_resource::<PlaybackTracker>()
         .init_resource::<ParamHud>()
         .init_resource::<AudioProfile>()
+        .add_message::<audio::PlayNextTrack>()
+        .insert_resource(audio::Playlist::scan("assets/music"))
         .add_systems(
             Startup,
             (
@@ -232,6 +253,7 @@ fn main() {
                 #[cfg(feature = "window-offset")]
                 offset_window,
                 audio::track_playback_start,
+                audio::handle_next_track,
                 input::handle_input,
                 update_beat,
                 update_materials,
@@ -252,6 +274,7 @@ fn setup(
     mut materials: ResMut<Assets<MandalaMaterial>>,
     mut fonts: ResMut<Assets<Font>>,
     asset_server: Res<AssetServer>,
+    playlist: Res<audio::Playlist>,
 ) {
     commands.spawn(Camera2d);
 
@@ -290,17 +313,18 @@ fn setup(
 
     commands.insert_resource(LayerHandles(handles));
 
-    // Load and play music if the file exists.
-    // Guard with a filesystem check to avoid a spurious Bevy ERROR log.
-    if std::path::Path::new("assets/music/track.ogg").exists() {
-        let audio_handle: Handle<AudioSource> = asset_server.load("music/track.ogg");
+    // Load and play music if the playlist is not empty.
+    if let Some(path) = playlist.current() {
+        let asset_path = path.strip_prefix("assets/").unwrap_or(path);
+        let audio_handle: Handle<AudioSource> =
+            asset_server.load(asset_path.to_string_lossy().to_string());
         commands.spawn((AudioPlayer::new(audio_handle), PlaybackSettings::LOOP));
     }
 
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
-    info!("Place audio at assets/music/track.ogg");
+    info!("Place audio files in assets/music/");
     info!(
-        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  M=theme  Q=quit"
+        "Controls: Space=play  T=tap  Up/Down=BPM  L/R=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  M=theme  N=next  Q=quit"
     );
 
     // Parameter HUD — hidden by default, shown when any parameter changes.

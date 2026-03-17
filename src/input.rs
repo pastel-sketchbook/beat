@@ -20,6 +20,7 @@ pub fn handle_input(
     mut profile: ResMut<AudioProfile>,
     mut live_capture: Option<ResMut<LiveAudioCapture>>,
     audio_sinks: Query<&AudioSink>,
+    mut next_track_writer: MessageWriter<crate::audio::PlayNextTrack>,
 ) {
     let mut dirty = false;
 
@@ -126,12 +127,22 @@ pub fn handle_input(
     // Audio profile — cycle with P key.
     if keyboard.just_pressed(KeyCode::KeyP) {
         *profile = profile.next();
+        config.theme = profile.default_theme();
         // Keep avg_energy at its current value so the onset detector doesn't
         // see a false spike from dividing by near-zero.  The EMA will
         // recalibrate naturally at the new profile's rate.
-        hud.message = format!("Profile: {}", profile.name());
+        hud.message = format!(
+            "Profile: {} [{}]",
+            profile.name(),
+            MandalaFacade::theme_name(config.theme)
+        );
         hud.visible_timer = HUD_DISPLAY_DURATION;
-        info!("Audio profile: {}", profile.name());
+        info!(
+            "Audio profile changed: {} (Theme: {})",
+            profile.name(),
+            MandalaFacade::theme_name(config.theme)
+        );
+        dirty = true;
     }
 
     // Theme — cycle with M key.
@@ -141,6 +152,11 @@ pub fn handle_input(
         hud.visible_timer = HUD_DISPLAY_DURATION;
         info!("Theme changed: {}", MandalaFacade::theme_name(config.theme));
         dirty = true;
+    }
+
+    // Playlist — next track with N key.
+    if keyboard.just_pressed(KeyCode::KeyN) {
+        next_track_writer.write(crate::audio::PlayNextTrack);
     }
 
     // Persist prefs when any value changed.

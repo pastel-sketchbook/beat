@@ -15,6 +15,47 @@ use rodio::Source;
 use crate::prefs::Prefs;
 use crate::*;
 
+#[derive(Message)]
+pub struct PlayNextTrack;
+
+#[derive(Resource, Default)]
+pub struct Playlist {
+    pub paths: Vec<std::path::PathBuf>,
+    pub current_index: usize,
+}
+
+impl Playlist {
+    pub fn scan(dir: &str) -> Self {
+        let mut paths = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(ext) = path.extension() {
+                    let ext = ext.to_string_lossy().to_lowercase();
+                    if ["ogg", "mp3", "wav", "flac"].contains(&ext.as_str()) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+        paths.sort();
+        Self {
+            paths,
+            current_index: 0,
+        }
+    }
+
+    pub fn current(&self) -> Option<&std::path::PathBuf> {
+        self.paths.get(self.current_index)
+    }
+
+    pub fn next(&mut self) {
+        if !self.paths.is_empty() {
+            self.current_index = (self.current_index + 1) % self.paths.len();
+        }
+    }
+}
+
 // --- Resources ---------------------------------------------------------------
 
 /// Pre-computed RMS energy envelope from the audio file.
@@ -104,21 +145,68 @@ fn compute_energy_envelope(path: &str) -> Option<EnergyEnvelope> {
     Some(EnergyEnvelope { values, fps, peak })
 }
 
-/// Startup system: analyse the audio file and insert the energy envelope
+/// Startup system: analyse the audio file from the playlist and insert the energy envelope
 /// resource if the file exists. Falls back to BPM clock mode otherwise.
-pub fn analyze_audio(mut commands: Commands) {
-    match compute_energy_envelope("assets/music/track.ogg") {
-        Some(envelope) => {
-            info!(
-                "Audio energy: {} frames ({:.1}s), peak {:.3}",
-                envelope.values.len(),
-                envelope.values.len() as f32 / envelope.fps,
-                envelope.peak,
-            );
-            commands.insert_resource(envelope);
+pub fn analyze_audio(mut commands: Commands, playlist: Res<Playlist>) {
+    if let Some(path) = playlist.current() {
+        match compute_energy_envelope(path.to_str().unwrap_or("")) {
+            Some(envelope) => {
+                info!(
+                    "Audio energy: {} frames ({:.1}s), peak {:.3}",
+                    envelope.values.len(),
+                    envelope.values.len() as f32 / envelope.fps,
+                    envelope.peak,
+                );
+                commands.insert_resource(envelope);
+            }
+            None => {
+                info!("Failed to compute energy for {:?}", path);
+            }
         }
-        None => {
-            info!("No audio at assets/music/track.ogg — BPM clock mode");
+    } else {
+        info!("No audio files found — BPM clock mode");
+    }
+}
+
+pub fn handle_next_track(
+    mut events: MessageReader<PlayNextTrack>,
+    mut commands: Commands,
+    mut playlist: ResMut<Playlist>,
+    mut tracker: ResMut<PlaybackTracker>,
+    asset_server: Res<AssetServer>,
+    audio_query: Query<Entity, With<AudioPlayer<AudioSource>>>,
+    mut hud: ResMut<ParamHud>,
+) {
+    if events.read().next().is_some() {
+        playlist.next();
+        if let Some(path) = playlist.current() {
+            // Compute new envelope
+            if let Some(envelope) = compute_energy_envelope(path.to_str().unwrap_or("")) {
+                commands.insert_resource(envelope);
+            } else {
+                commands.remove_resource::<EnergyEnvelope>();
+            }
+
+            // Despawn old
+            for entity in &audio_query {
+                commands.entity(entity).despawn();
+            }
+
+            // Spawn new
+            let asset_path = path.strip_prefix("assets/").unwrap_or(path);
+            let audio_handle: Handle<AudioSource> =
+                asset_server.load(asset_path.to_string_lossy().to_string());
+            commands.spawn((AudioPlayer::new(audio_handle), PlaybackSettings::LOOP));
+
+            // Reset tracker
+            tracker.started = false;
+            tracker.accumulated = 0.0;
+            tracker.last_frame = 0;
+
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            hud.message = format!("Playing: {}", name);
+            hud.visible_timer = crate::hud::HUD_DISPLAY_DURATION;
+            info!("Playing next track: {}", name);
         }
     }
 }

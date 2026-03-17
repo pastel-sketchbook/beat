@@ -91,7 +91,7 @@ impl MandalaFacade {
 
     pub fn theme_name(theme_idx: u32) -> &'static str {
         match theme_idx {
-            0 => "Default",
+            0 => "Fuzzy",
             1 => "Cyberpunk",
             2 => "Synthwave",
             3 => "Ocean",
