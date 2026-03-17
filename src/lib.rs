@@ -39,6 +39,9 @@ pub const DEFAULT_TREFOIL: f32 = 0.0;
 pub const TREFOIL_STEP: f32 = 0.1;
 pub const MAX_TREFOIL: f32 = 1.0;
 
+// Visual themes (keep in sync with palette_at() in mandala.wgsl)
+pub const NUM_THEMES: u32 = 5;
+
 // Background
 pub const BACKGROUND_COLOR: Color = background_color(0.02, 0.01, 0.04, 1.0);
 

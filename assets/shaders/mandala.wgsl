@@ -60,6 +60,8 @@ fn palette(t: f32) -> vec3<f32> {
     return mix(a, b, f);
 }
 
+// Theme palettes — keep in sync with NUM_THEMES in lib.rs and
+// MandalaFacade::theme_name() in facade.rs.
 fn palette_at(i: i32) -> vec3<f32> {
     if params.theme == 1u {
         // Cyberpunk

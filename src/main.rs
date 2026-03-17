@@ -540,13 +540,13 @@ fn update_autopilot(anim_time: Res<AnimationTime>, mut config: ResMut<MandalaCon
     let t = anim_time.elapsed;
 
     // Smoothly drift folds between 6.0 and 24.0 via slow sine
-    config.folds = 15.0 + (t * 0.15).sin() * 9.0;
+    MandalaFacade::set_folds(&mut config, 15.0 + (t * 0.15).sin() * 9.0);
 
     // Smoothly drift trefoil between 0.0 and 1.0 with a different phase
-    config.trefoil = (t * 0.08).cos() * 0.5 + 0.5;
+    MandalaFacade::set_trefoil(&mut config, (t * 0.08).cos() * 0.5 + 0.5);
 
     // Gently breathe zoom in and out around base 1.0
-    config.zoom = 1.0 + (t * 0.05).sin() * 0.3;
+    MandalaFacade::set_zoom(&mut config, 1.0 + (t * 0.05).sin() * 0.3);
 }
 
 // --- Per-frame material update -----------------------------------------------

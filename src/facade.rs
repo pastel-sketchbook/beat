@@ -34,6 +34,10 @@ impl MandalaFacade {
         config.folds = (config.folds - 1.0).max(MIN_FOLDS);
     }
 
+    pub fn set_folds(config: &mut MandalaConfig, value: f32) {
+        config.folds = value.clamp(MIN_FOLDS, MAX_FOLDS);
+    }
+
     pub fn zoom_in(config: &mut MandalaConfig) {
         config.zoom = (config.zoom + ZOOM_SPEED).min(MAX_ZOOM);
     }
@@ -42,12 +46,20 @@ impl MandalaFacade {
         config.zoom = (config.zoom - ZOOM_SPEED).max(MIN_ZOOM);
     }
 
+    pub fn set_zoom(config: &mut MandalaConfig, value: f32) {
+        config.zoom = value.clamp(MIN_ZOOM, MAX_ZOOM);
+    }
+
     pub fn increase_trefoil(config: &mut MandalaConfig) {
         config.trefoil = (config.trefoil + TREFOIL_STEP).min(MAX_TREFOIL);
     }
 
     pub fn decrease_trefoil(config: &mut MandalaConfig) {
         config.trefoil = (config.trefoil - TREFOIL_STEP).max(0.0);
+    }
+
+    pub fn set_trefoil(config: &mut MandalaConfig, value: f32) {
+        config.trefoil = value.clamp(0.0, MAX_TREFOIL);
     }
 
     /// Toggle animation and return the new state.
@@ -86,9 +98,11 @@ impl MandalaFacade {
     // --- Material update ---
 
     pub fn cycle_theme(config: &mut MandalaConfig) {
-        config.theme = (config.theme + 1) % 5;
+        config.theme = (config.theme + 1) % NUM_THEMES;
     }
 
+    /// Human-readable theme name. Keep in sync with palette_at() in mandala.wgsl
+    /// and NUM_THEMES in lib.rs.
     pub fn theme_name(theme_idx: u32) -> &'static str {
         match theme_idx {
             0 => "Fuzzy",
