@@ -16,6 +16,7 @@ pub struct Prefs {
     pub trefoil: f32,
     pub bpm: f32,
     pub capture: bool,
+    pub theme: u32,
 }
 
 impl Default for Prefs {
@@ -26,6 +27,7 @@ impl Default for Prefs {
             trefoil: DEFAULT_TREFOIL,
             bpm: DEFAULT_BPM,
             capture: false,
+            theme: 0,
         }
     }
 }

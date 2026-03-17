@@ -13,6 +13,7 @@
 //!   G / H       — increase / decrease trefoil modulation
 //!   C           — toggle live audio capture (loopback device)
 //!   P           — cycle audio profile (Default / Rock / Classical / News)
+//!   M           — cycle visual theme
 //!   Q           — quit
 
 mod audio;
@@ -116,6 +117,7 @@ pub struct MandalaConfig {
     pub zoom: f32,
     pub trefoil: f32,
     pub animating: bool,
+    pub theme: u32,
 }
 
 impl Default for MandalaConfig {
@@ -125,6 +127,7 @@ impl Default for MandalaConfig {
             zoom: DEFAULT_ZOOM,
             trefoil: DEFAULT_TREFOIL,
             animating: true,
+            theme: 0,
         }
     }
 }
@@ -202,6 +205,7 @@ fn main() {
             zoom: prefs.zoom,
             trefoil: prefs.trefoil,
             animating: true,
+            theme: prefs.theme,
         })
         .insert_resource(BeatState {
             bpm: prefs.bpm,
@@ -269,7 +273,7 @@ fn setup(
                 layer_depth: i as f32 / NUM_LAYERS.saturating_sub(1) as f32,
                 beat_intensity: 0.0,
                 trefoil: DEFAULT_TREFOIL,
-                _pad3: 0.0,
+                theme: 0,
             },
         };
 
@@ -296,7 +300,7 @@ fn setup(
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
     info!("Place audio at assets/music/track.ogg");
     info!(
-        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  Q=quit"
+        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  M=theme  Q=quit"
     );
 
     // Parameter HUD — hidden by default, shown when any parameter changes.

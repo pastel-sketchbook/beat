@@ -76,9 +76,14 @@ pub fn update_capture_status(
 
 pub fn update_profile_status(
     profile: Res<AudioProfile>,
+    config: Res<crate::MandalaConfig>,
     mut query: Query<&mut Text, With<ProfileStatusText>>,
 ) {
     for mut text in &mut query {
-        **text = format!("[{}]", profile.name());
+        **text = format!(
+            "[{}] [{}]",
+            profile.name(),
+            crate::facade::MandalaFacade::theme_name(config.theme)
+        );
     }
 }

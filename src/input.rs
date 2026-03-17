@@ -134,6 +134,15 @@ pub fn handle_input(
         info!("Audio profile: {}", profile.name());
     }
 
+    // Theme — cycle with M key.
+    if keyboard.just_pressed(KeyCode::KeyM) {
+        MandalaFacade::cycle_theme(&mut config);
+        hud.message = format!("Theme: {}", MandalaFacade::theme_name(config.theme));
+        hud.visible_timer = HUD_DISPLAY_DURATION;
+        info!("Theme changed: {}", MandalaFacade::theme_name(config.theme));
+        dirty = true;
+    }
+
     // Persist prefs when any value changed.
     if dirty {
         prefs.folds = config.folds;
@@ -141,6 +150,7 @@ pub fn handle_input(
         prefs.trefoil = config.trefoil;
         prefs.bpm = beat.bpm;
         prefs.capture = live_capture.as_ref().is_some_and(|c| c.enabled);
+        prefs.theme = config.theme;
         prefs.save();
     }
 }

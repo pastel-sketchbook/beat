@@ -43,7 +43,7 @@ pub struct MandalaParams {
     pub layer_depth: f32,
     pub beat_intensity: f32,
     pub trefoil: f32,
-    pub _pad3: f32,
+    pub theme: u32,
 }
 
 // --- Material2d implementation -----------------------------------------------

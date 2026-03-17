@@ -23,7 +23,7 @@ struct MandalaParams {
     layer_depth: f32,      // Normalised layer depth [0,1] for 3D lighting
     beat_intensity: f32,   // Beat pulse strength [0,1], peaks on beat onset
     trefoil: f32,          // Trefoil modulation strength [0,1]
-    _pad3: f32,
+    theme: u32,            // Visual theme index
 };
 
 @group(2) @binding(0)
@@ -61,6 +61,57 @@ fn palette(t: f32) -> vec3<f32> {
 }
 
 fn palette_at(i: i32) -> vec3<f32> {
+    if params.theme == 1u {
+        // Cyberpunk
+        switch i {
+            case 0  { return vec3(1.00, 0.00, 0.30); } // neon pink
+            case 1  { return vec3(0.00, 1.00, 1.00); } // cyan
+            case 2  { return vec3(0.90, 0.10, 0.90); } // neon purple
+            case 3  { return vec3(1.00, 1.00, 0.00); } // neon yellow
+            case 4  { return vec3(0.10, 0.20, 1.00); } // deep blue
+            case 5  { return vec3(1.00, 0.40, 0.00); } // bright orange
+            case 6  { return vec3(0.00, 1.00, 0.40); } // matrix green
+            default { return vec3(0.60, 0.00, 1.00); } // violet
+        }
+    } else if params.theme == 2u {
+        // Synthwave
+        switch i {
+            case 0  { return vec3(0.99, 0.53, 0.00); } // sun orange
+            case 1  { return vec3(0.95, 0.11, 0.61); } // laser pink
+            case 2  { return vec3(0.44, 0.11, 0.91); } // grid purple
+            case 3  { return vec3(0.12, 0.88, 0.96); } // grid cyan
+            case 4  { return vec3(0.09, 0.11, 0.35); } // sky dark
+            case 5  { return vec3(1.00, 0.83, 0.00); } // retro yellow
+            case 6  { return vec3(0.85, 0.20, 0.40); } // magenta sunset
+            default { return vec3(0.25, 0.05, 0.50); } // deep synth
+        }
+    } else if params.theme == 3u {
+        // Ocean
+        switch i {
+            case 0  { return vec3(0.00, 0.15, 0.40); } // abyss
+            case 1  { return vec3(0.00, 0.40, 0.60); } // deep blue
+            case 2  { return vec3(0.05, 0.65, 0.75); } // reef blue
+            case 3  { return vec3(0.20, 0.85, 0.70); } // aqua
+            case 4  { return vec3(0.40, 0.95, 0.80); } // shoal light
+            case 5  { return vec3(0.00, 0.30, 0.80); } // bright blue
+            case 6  { return vec3(0.60, 1.00, 0.90); } // seafoam
+            default { return vec3(0.10, 0.50, 0.70); } // mid water
+        }
+    } else if params.theme == 4u {
+        // Noir (Grayscale + Gold)
+        switch i {
+            case 0  { return vec3(0.10, 0.10, 0.10); } 
+            case 1  { return vec3(0.30, 0.30, 0.30); } 
+            case 2  { return vec3(0.50, 0.50, 0.50); } 
+            case 3  { return vec3(1.00, 0.80, 0.30); } // gold pop
+            case 4  { return vec3(0.80, 0.80, 0.80); } 
+            case 5  { return vec3(0.40, 0.40, 0.40); } 
+            case 6  { return vec3(1.00, 0.90, 0.50); } // bright gold
+            default { return vec3(0.20, 0.20, 0.20); } 
+        }
+    }
+
+    // Default (0)
     switch i {
         case 0  { return PAL_TAUPE;   }
         case 1  { return PAL_TEAL;    }

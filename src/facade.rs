@@ -85,6 +85,21 @@ impl MandalaFacade {
 
     // --- Material update ---
 
+    pub fn cycle_theme(config: &mut MandalaConfig) {
+        config.theme = (config.theme + 1) % 5;
+    }
+
+    pub fn theme_name(theme_idx: u32) -> &'static str {
+        match theme_idx {
+            0 => "Default",
+            1 => "Cyberpunk",
+            2 => "Synthwave",
+            3 => "Ocean",
+            4 => "Noir",
+            _ => "Unknown",
+        }
+    }
+
     /// Push all current parameters to a single layer's material.
     /// Centralises the mapping from config/beat/presets to GPU uniforms.
     pub fn apply_layer_params(
@@ -112,5 +127,6 @@ impl MandalaFacade {
         mat.layer_depth = layer_index as f32 / NUM_LAYERS.saturating_sub(1) as f32;
         mat.beat_intensity = beat.intensity;
         mat.trefoil = config.trefoil * beat.intensity;
+        mat.theme = config.theme;
     }
 }
