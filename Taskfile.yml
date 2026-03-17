@@ -14,6 +14,18 @@ tasks:
     cmds:
       - cp target/release/$PGM_NAME ~/bin
 
+  bundle:
+    desc: Build macOS .app bundle with Dock icon
+    deps: [build]
+    cmds:
+      - rm -rf Beat.app
+      - mkdir -p Beat.app/Contents/MacOS
+      - mkdir -p Beat.app/Contents/Resources
+      - cp assets/icon/Info.plist Beat.app/Contents/
+      - cp assets/icon/beat.icns Beat.app/Contents/Resources/
+      - cp target/release/$PGM_NAME Beat.app/Contents/MacOS/
+      - echo "Built Beat.app - drag to /Applications or run open Beat.app"
+
   version:sync:
     desc: Propagate VERSION file into Cargo.toml and Cargo.lock
     internal: true

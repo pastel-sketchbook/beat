@@ -24,6 +24,7 @@ use bevy::shader::{Shader, ShaderRef};
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin, MeshMaterial2d};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::Source;
+use serde::{Deserialize, Serialize};
 
 use beat::*;
 
@@ -55,6 +56,76 @@ const MAX_TREFOIL: f32 = 1.0;
 
 /// Number of transparent layers stacked on screen.
 const NUM_LAYERS: usize = 8;
+
+/// Path to the user preferences file.
+const PREFS_PATH: &str = "~/.config/beat/prefs.toml";
+
+// --- Preferences -------------------------------------------------------------
+
+/// Persistent user preferences, serialised to `~/.config/beat/prefs.toml`.
+#[derive(Resource, Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+struct Prefs {
+    folds: f32,
+    zoom: f32,
+    trefoil: f32,
+    bpm: f32,
+    capture: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            folds: DEFAULT_FOLDS,
+            zoom: DEFAULT_ZOOM,
+            trefoil: DEFAULT_TREFOIL,
+            bpm: DEFAULT_BPM,
+            capture: false,
+        }
+    }
+}
+
+impl Prefs {
+    /// Expand `~` and return the resolved path.
+    fn path() -> std::path::PathBuf {
+        let expanded = PREFS_PATH.replacen('~', &std::env::var("HOME").unwrap_or_default(), 1);
+        std::path::PathBuf::from(expanded)
+    }
+
+    /// Load from disk, falling back to defaults on any error.
+    fn load() -> Self {
+        let path = Self::path();
+        match std::fs::read_to_string(&path) {
+            Ok(content) => match toml::from_str(&content) {
+                Ok(prefs) => {
+                    info!("Loaded prefs from {}", path.display());
+                    prefs
+                }
+                Err(e) => {
+                    warn!("Invalid prefs at {}: {e}", path.display());
+                    Self::default()
+                }
+            },
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Save to disk, creating parent directories as needed.
+    fn save(&self) {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match toml::to_string_pretty(self) {
+            Ok(content) => {
+                if let Err(e) = std::fs::write(&path, content) {
+                    warn!("Failed to write prefs to {}: {e}", path.display());
+                }
+            }
+            Err(e) => warn!("Failed to serialise prefs: {e}"),
+        }
+    }
+}
 
 // --- Per-layer preset table --------------------------------------------------
 
@@ -326,6 +397,8 @@ impl MandalaFacade {
 // --- Main --------------------------------------------------------------------
 
 fn main() {
+    let prefs = Prefs::load();
+
     let mut app = App::new();
 
     app.add_plugins((
@@ -345,12 +418,24 @@ fn main() {
     );
 
     app.insert_resource(ClearColor(BACKGROUND_COLOR))
-        .init_resource::<MandalaConfig>()
+        .insert_resource(MandalaConfig {
+            folds: prefs.folds,
+            zoom: prefs.zoom,
+            trefoil: prefs.trefoil,
+            animating: true,
+        })
+        .insert_resource(BeatState {
+            bpm: prefs.bpm,
+            ..default()
+        })
+        .insert_resource(prefs)
         .init_resource::<AnimationTime>()
-        .init_resource::<BeatState>()
         .init_resource::<PlaybackTracker>()
         .init_resource::<ParamHud>()
-        .add_systems(Startup, (setup, analyze_audio, setup_live_capture).chain())
+        .add_systems(
+            Startup,
+            (setup, analyze_audio, setup_live_capture, apply_capture_pref).chain(),
+        )
         .add_systems(
             Update,
             (
@@ -631,6 +716,16 @@ fn setup_live_capture(mut commands: Commands) {
     });
 }
 
+/// Apply the saved capture preference after the live capture resource is created.
+fn apply_capture_pref(prefs: Res<Prefs>, mut live_capture: Option<ResMut<LiveAudioCapture>>) {
+    if let Some(ref mut cap) = live_capture {
+        cap.enabled = prefs.capture;
+        if cap.enabled {
+            info!("Capture restored from prefs: ON ({})", cap.device_name);
+        }
+    }
+}
+
 /// Search for a loopback/monitor input device by name.
 fn find_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
     let devices = host.input_devices().ok()?;
@@ -681,9 +776,12 @@ fn handle_input(
     mut beat: ResMut<BeatState>,
     mut tracker: ResMut<PlaybackTracker>,
     mut hud: ResMut<ParamHud>,
+    mut prefs: ResMut<Prefs>,
     mut live_capture: Option<ResMut<LiveAudioCapture>>,
     audio_sinks: Query<&AudioSink>,
 ) {
+    let mut dirty = false;
+
     // Play / pause music and animation.
     if keyboard.just_pressed(KeyCode::Space) {
         let animating = MandalaFacade::toggle_animation(&mut config);
@@ -706,6 +804,7 @@ fn handle_input(
         MandalaFacade::tap_tempo(&mut beat, time.elapsed_secs());
         hud.message = format!("BPM: {:.0}", beat.bpm);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
 
     // Manual BPM adjustment.
@@ -713,14 +812,19 @@ fn handle_input(
         MandalaFacade::increase_bpm(&mut beat);
         hud.message = format!("BPM: {:.0}", beat.bpm);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
     if keyboard.just_pressed(KeyCode::ArrowDown) {
         MandalaFacade::decrease_bpm(&mut beat);
         hud.message = format!("BPM: {:.0}", beat.bpm);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
 
     // Zoom.
+    if keyboard.just_released(KeyCode::ArrowRight) || keyboard.just_released(KeyCode::ArrowLeft) {
+        dirty = true;
+    }
     if keyboard.pressed(KeyCode::ArrowRight) {
         MandalaFacade::zoom_in(&mut config);
         hud.message = format!("Zoom: {:.2}", config.zoom);
@@ -737,11 +841,13 @@ fn handle_input(
         MandalaFacade::increase_folds(&mut config);
         hud.message = format!("Folds: {:.0}", config.folds);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
     if keyboard.just_pressed(KeyCode::KeyD) {
         MandalaFacade::decrease_folds(&mut config);
         hud.message = format!("Folds: {:.0}", config.folds);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
 
     // Trefoil modulation.
@@ -749,11 +855,13 @@ fn handle_input(
         MandalaFacade::increase_trefoil(&mut config);
         hud.message = format!("Trefoil: {:.1}", config.trefoil);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
     if keyboard.just_pressed(KeyCode::KeyH) {
         MandalaFacade::decrease_trefoil(&mut config);
         hud.message = format!("Trefoil: {:.1}", config.trefoil);
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
     }
 
     // Live capture toggle.
@@ -771,6 +879,17 @@ fn handle_input(
             hud.message = "No loopback device".into();
         }
         hud.visible_timer = HUD_DISPLAY_DURATION;
+        dirty = true;
+    }
+
+    // Persist prefs when any value changed.
+    if dirty {
+        prefs.folds = config.folds;
+        prefs.zoom = config.zoom;
+        prefs.trefoil = config.trefoil;
+        prefs.bpm = beat.bpm;
+        prefs.capture = live_capture.as_ref().is_some_and(|c| c.enabled);
+        prefs.save();
     }
 }
 

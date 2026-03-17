@@ -1,7 +1,8 @@
 [package]
 name = "beat"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
+license = "MIT"
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]
@@ -21,3 +22,5 @@ transparent = []
 bevy = "0.18.1"
 cpal = "~0.15"
 rodio = "~0.20"
+serde = { version = "1", features = ["derive"] }
+toml = "1.0"

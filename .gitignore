@@ -23,3 +23,6 @@ assets/music/*.ogg
 assets/music/*.mp3
 assets/music/*.wav
 assets/music/*.flac
+
+# macOS app bundle (build artifact)
+Beat.app/
