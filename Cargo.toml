@@ -19,3 +19,4 @@ transparent = []
 
 [dependencies]
 bevy = "0.18.1"
+rodio = "0.20"

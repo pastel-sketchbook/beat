@@ -2,7 +2,8 @@
 
 A Bevy-based music player that displays beat-reactive mandala graphics.
 Place an audio file at `assets/music/track.ogg` and the fractal mandala
-pulses to the configured BPM.
+reacts to the audio's loudness in real time. If no audio file is found,
+a BPM clock drives the pulse instead (tap T or use Up/Down).
 
 ## Tech Stack
 
@@ -59,13 +60,18 @@ task run                # Run the visualiser
 ## How It Works
 
 1. Audio plays via Bevy's built-in audio system
-2. Beat timing is driven by configurable BPM (tap-tempo or manual)
-3. Beat intensity (exponential decay) modulates mandala parameters:
+2. At startup, the audio file is decoded and a per-frame RMS energy envelope
+   is pre-computed (60 fps windows, normalized by peak)
+3. During playback, the energy envelope drives `beat_intensity` with
+   instant attack and exponential release smoothing
+4. If no audio file is present, a BPM clock (tap-tempo or manual) drives
+   beat intensity via exponential decay from beat onset
+5. Beat intensity modulates mandala parameters:
    - Zoom pulses outward on each beat
    - Colors shift and brighten
    - Rotation speed kicks briefly
    - Julia parameter orbit widens
-4. Eight transparent fractal layers composite for depth
+6. Eight transparent fractal layers composite for depth
 
 ## Commit Conventions
 

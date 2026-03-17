@@ -1,20 +1,24 @@
-//! Beat — music visualiser with mandala graphics synced to BPM.
+//! Beat — music visualiser with mandala graphics synced to audio energy.
 //!
 //! Place an audio file at `assets/music/track.ogg` (supports ogg, mp3, wav, flac).
-//! The mandala pulses to the configured BPM — tap T to sync or use Up/Down.
+//! The mandala reacts to the audio's loudness in real time. If no audio file
+//! is found, a BPM clock drives the pulse instead (tap T or use Up/Down).
 //!
 //! Controls:
 //!   Space       — play / pause music and animation
-//!   T           — tap tempo (tap repeatedly to detect BPM)
-//!   Up / Down   — increase / decrease BPM manually
+//!   T           — tap tempo (BPM fallback mode)
+//!   Up / Down   — increase / decrease BPM (fallback mode)
 //!   Left / Right— zoom in / out
 //!   F / D       — increase / decrease fold symmetry
 //!   Q           — quit
+
+use std::io::Cursor;
 
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::{Shader, ShaderRef};
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin, MeshMaterial2d};
+use rodio::Source;
 
 use beat::*;
 
@@ -142,6 +146,31 @@ impl Default for BeatState {
     }
 }
 
+/// Pre-computed RMS energy envelope from the audio file.
+/// Used to drive beat intensity from actual audio loudness.
+#[derive(Resource)]
+struct EnergyEnvelope {
+    /// Per-frame RMS energy values.
+    values: Vec<f32>,
+    /// Frames per second of the envelope.
+    fps: f32,
+    /// Peak energy for normalisation.
+    peak: f32,
+}
+
+/// Tracks playback position for syncing visuals to audio.
+#[derive(Resource, Default)]
+struct PlaybackTracker {
+    /// Wall-clock time when playback last started/resumed.
+    start_time: f32,
+    /// Accumulated playback time from previous play segments.
+    accumulated: f32,
+    /// Whether audio is currently playing.
+    playing: bool,
+    /// Whether audio has ever started (AudioSink detected).
+    started: bool,
+}
+
 // --- Main --------------------------------------------------------------------
 
 fn main() {
@@ -167,12 +196,14 @@ fn main() {
         .init_resource::<MandalaConfig>()
         .init_resource::<AnimationTime>()
         .init_resource::<BeatState>()
-        .add_systems(Startup, setup)
+        .init_resource::<PlaybackTracker>()
+        .add_systems(Startup, (setup, analyze_audio).chain())
         .add_systems(
             Update,
             (
                 #[cfg(feature = "window-offset")]
                 offset_window,
+                track_playback_start,
                 handle_input,
                 update_beat,
                 update_materials,
@@ -239,6 +270,88 @@ fn setup(
     );
 }
 
+// --- Audio energy analysis ---------------------------------------------------
+
+/// Decode the audio file and compute a per-frame RMS energy envelope.
+fn compute_energy_envelope(path: &str) -> Option<EnergyEnvelope> {
+    let bytes = std::fs::read(path).ok()?;
+    let cursor = Cursor::new(bytes);
+    let decoder = rodio::Decoder::new(cursor).ok()?;
+
+    let sample_rate = decoder.sample_rate();
+    let channels = decoder.channels() as usize;
+
+    // Collect all samples as f32 (-1.0 to 1.0).
+    let samples: Vec<f32> = decoder.convert_samples::<f32>().collect();
+
+    // Mix to mono by averaging channels.
+    let mono: Vec<f32> = if channels > 1 {
+        samples
+            .chunks(channels)
+            .map(|chunk| chunk.iter().sum::<f32>() / channels as f32)
+            .collect()
+    } else {
+        samples
+    };
+
+    // Compute RMS energy in windows at 60 fps.
+    let fps = 60.0_f32;
+    let window = (sample_rate as f32 / fps) as usize;
+    if window == 0 {
+        return None;
+    }
+
+    let values: Vec<f32> = mono
+        .chunks(window)
+        .map(|chunk| (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt())
+        .collect();
+
+    if values.is_empty() {
+        return None;
+    }
+
+    let peak = values.iter().cloned().fold(0.0_f32, f32::max).max(0.001);
+
+    Some(EnergyEnvelope { values, fps, peak })
+}
+
+/// Startup system: analyse the audio file and insert the energy envelope
+/// resource if the file exists. Falls back to BPM clock mode otherwise.
+fn analyze_audio(mut commands: Commands) {
+    match compute_energy_envelope("assets/music/track.ogg") {
+        Some(envelope) => {
+            info!(
+                "Audio energy: {} frames ({:.1}s), peak {:.3}",
+                envelope.values.len(),
+                envelope.values.len() as f32 / envelope.fps,
+                envelope.peak,
+            );
+            commands.insert_resource(envelope);
+        }
+        None => {
+            info!("No audio at assets/music/track.ogg — BPM clock mode");
+        }
+    }
+}
+
+/// Detect when the AudioSink is first added (audio loaded and started)
+/// and begin tracking playback position.
+fn track_playback_start(
+    query: Query<&AudioSink, Added<AudioSink>>,
+    time: Res<Time>,
+    mut tracker: ResMut<PlaybackTracker>,
+) {
+    if tracker.started {
+        return;
+    }
+    for _sink in &query {
+        tracker.start_time = time.elapsed_secs();
+        tracker.playing = true;
+        tracker.started = true;
+        info!("Audio playback started — syncing visuals to energy");
+    }
+}
+
 // --- Input -------------------------------------------------------------------
 
 fn handle_input(
@@ -246,16 +359,24 @@ fn handle_input(
     time: Res<Time>,
     mut config: ResMut<MandalaConfig>,
     mut beat: ResMut<BeatState>,
+    mut tracker: ResMut<PlaybackTracker>,
     audio_sinks: Query<&AudioSink>,
 ) {
     // Play / pause music and animation.
     if keyboard.just_pressed(KeyCode::Space) {
         config.animating = !config.animating;
+        let now = time.elapsed_secs();
         for sink in &audio_sinks {
             if sink.is_paused() {
                 sink.play();
+                // Resume: record new start time.
+                tracker.start_time = now;
+                tracker.playing = true;
             } else {
                 sink.pause();
+                // Pause: accumulate elapsed time from this play segment.
+                tracker.accumulated += now - tracker.start_time;
+                tracker.playing = false;
             }
         }
     }
@@ -314,11 +435,43 @@ fn update_beat(
     mut anim_time: ResMut<AnimationTime>,
     config: Res<MandalaConfig>,
     mut beat: ResMut<BeatState>,
+    envelope: Option<Res<EnergyEnvelope>>,
+    tracker: Res<PlaybackTracker>,
 ) {
     if config.animating {
         anim_time.elapsed += time.delta_secs();
     }
 
+    let delta = time.delta_secs();
+
+    // --- Energy mode: drive intensity from pre-computed audio RMS -----------
+    if let Some(ref env) = envelope {
+        if tracker.started {
+            // Compute current playback position in seconds.
+            let now = time.elapsed_secs();
+            let pos = if tracker.playing {
+                tracker.accumulated + (now - tracker.start_time)
+            } else {
+                tracker.accumulated
+            };
+
+            // Look up the energy frame (wraps for looping audio).
+            let frame = (pos * env.fps) as usize % env.values.len().max(1);
+            let raw = env.values[frame];
+            let target = (raw / env.peak).clamp(0.0, 1.0);
+
+            // Fast attack, exponential release smoothing.
+            if target > beat.intensity {
+                beat.intensity = target;
+            } else {
+                beat.intensity *= (-8.0 * delta).exp();
+            }
+
+            return;
+        }
+    }
+
+    // --- BPM fallback mode -------------------------------------------------
     let t = anim_time.elapsed;
     let beat_duration = 60.0 / beat.bpm;
 
