@@ -57,6 +57,15 @@ bottom-left corner shows the current state:
 | `)   C` (dim cyan) | Capture OFF, loopback device ready |
 | `x   C` (very dim cyan) | No loopback device found |
 
+If [Noto Emoji](https://fonts.google.com/noto/specimen/Noto+Emoji) is
+installed, the indicator uses emoji glyphs (🔊 🔈 🔇) instead of ASCII.
+Place the font at either location:
+
+```
+~/.config/beat/fonts/NotoEmoji-Regular.ttf   # works from any CWD
+assets/fonts/NotoEmoji-Regular.ttf           # works when running from project dir
+```
+
 ## Controls
 
 | Key | Action | Visual impact |
@@ -104,6 +113,7 @@ If you have [Task](https://taskfile.dev/) installed:
 ```bash
 task build    # fmt + build release with features
 task run      # run the visualiser
+task install  # build + copy binary to ~/bin, optional emoji font to ~/.config/beat/fonts
 task bundle   # build macOS .app bundle with Dock icon
 ```
 

@@ -284,6 +284,10 @@ struct ParamHudText;
 #[derive(Component)]
 struct CaptureStatusText;
 
+/// Whether the Noto Emoji font is available for the capture indicator.
+#[derive(Resource)]
+struct EmojiAvailable(bool);
+
 // --- Facade ------------------------------------------------------------------
 
 /// Facade pattern: provides a unified, simplified interface for all mandala
@@ -459,6 +463,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<MandalaMaterial>>,
+    mut fonts: ResMut<Assets<Font>>,
     asset_server: Res<AssetServer>,
 ) {
     commands.spawn(Camera2d);
@@ -532,13 +537,19 @@ fn setup(
     ));
 
     // Persistent capture status indicator — bottom-left corner.
+    // Use Noto Emoji font if available in ~/.config/beat/fonts/ or assets/fonts/.
+    let emoji_font = load_emoji_font(&mut fonts);
+    let has_emoji = emoji_font.is_some();
+    let text_font = TextFont {
+        font: emoji_font.unwrap_or_default(),
+        font_size: 24.0,
+        ..default()
+    };
+    commands.insert_resource(EmojiAvailable(has_emoji));
     commands.spawn((
         CaptureStatusText,
         Text::new(""),
-        TextFont {
-            font_size: 24.0,
-            ..default()
-        },
+        text_font,
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
         Node {
             position_type: PositionType::Absolute,
@@ -547,6 +558,36 @@ fn setup(
             ..default()
         },
     ));
+}
+
+/// Try to load Noto Emoji font from `~/.config/beat/fonts/` or `assets/fonts/`.
+/// Returns `None` if the font file is not found in either location.
+fn load_emoji_font(fonts: &mut Assets<Font>) -> Option<Handle<Font>> {
+    const FONT_NAME: &str = "NotoEmoji-Regular.ttf";
+    let config_path = Prefs::path().parent()?.join("fonts").join(FONT_NAME);
+    let local_path = std::path::PathBuf::from("assets/fonts").join(FONT_NAME);
+
+    let data = std::fs::read(&config_path)
+        .or_else(|_| std::fs::read(&local_path))
+        .ok()?;
+
+    match Font::try_from_bytes(data) {
+        Ok(font) => {
+            info!(
+                "Loaded emoji font from {}",
+                if config_path.exists() {
+                    config_path.display().to_string()
+                } else {
+                    local_path.display().to_string()
+                }
+            );
+            Some(fonts.add(font))
+        }
+        Err(e) => {
+            warn!("Failed to parse emoji font: {e:?}");
+            None
+        }
+    }
 }
 
 // --- Audio energy analysis ---------------------------------------------------
@@ -1014,20 +1055,21 @@ fn update_param_hud(
 
 fn update_capture_status(
     live_capture: Option<Res<LiveAudioCapture>>,
+    emoji: Res<EmojiAvailable>,
     mut query: Query<(&mut Text, &mut TextColor), With<CaptureStatusText>>,
 ) {
     for (mut text, mut color) in &mut query {
         match live_capture {
             Some(ref cap) if cap.enabled => {
-                **text = "))) C".into();
+                **text = if emoji.0 { "\u{1F50A}" } else { "))) C" }.into();
                 *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.8));
             }
             Some(_) => {
-                **text = ")   C".into();
+                **text = if emoji.0 { "\u{1F508}" } else { ")   C" }.into();
                 *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.25));
             }
             None => {
-                **text = "x   C".into();
+                **text = if emoji.0 { "\u{1F507}" } else { "x   C" }.into();
                 *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.15));
             }
         }

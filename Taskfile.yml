@@ -10,9 +10,17 @@ tasks:
     cmds:
       - target/release/$PGM_NAME
   install:
+    desc: Install binary to ~/bin and optional emoji font to ~/.config/beat/fonts
     deps: [build]
     cmds:
       - cp target/release/$PGM_NAME ~/bin
+      - |
+        font="assets/fonts/NotoEmoji-Regular.ttf"
+        if [ -f "$font" ]; then
+          mkdir -p ~/.config/beat/fonts
+          cp "$font" ~/.config/beat/fonts/
+          echo "Installed emoji font to ~/.config/beat/fonts/"
+        fi
 
   bundle:
     desc: Build macOS .app bundle with Dock icon

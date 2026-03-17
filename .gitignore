@@ -26,3 +26,6 @@ assets/music/*.flac
 
 # macOS app bundle (build artifact)
 Beat.app/
+
+# User-provided fonts (not tracked)
+assets/fonts/
