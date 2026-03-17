@@ -59,19 +59,34 @@ task run                # Run the visualiser
 
 ## How It Works
 
-1. Audio plays via Bevy's built-in audio system
-2. At startup, the audio file is decoded and a per-frame RMS energy envelope
-   is pre-computed (60 fps windows, normalized by peak)
-3. During playback, the energy envelope drives `beat_intensity` with
-   instant attack and exponential release smoothing
-4. If no audio file is present, a BPM clock (tap-tempo or manual) drives
-   beat intensity via exponential decay from beat onset
-5. Beat intensity modulates mandala parameters:
-   - Zoom pulses outward on each beat
-   - Colors shift and brighten
-   - Rotation speed kicks briefly
-   - Julia parameter orbit widens
-6. Eight transparent fractal layers composite for depth
+Beat intensity drives the mandala visuals. Three modes are tried in order:
+
+1. **Live capture** — If a loopback input device is found (e.g. BlackHole on
+   macOS), real-time RMS energy is captured via `cpal` and drives beat
+   intensity directly. This reacts to any audio playing on the system.
+2. **File energy** — If `assets/music/track.ogg` exists, it is decoded at
+   startup and a per-frame RMS energy envelope is pre-computed (60 fps
+   windows, normalized by peak). During playback the envelope drives
+   `beat_intensity` with instant attack and exponential release smoothing.
+3. **BPM fallback** — If neither of the above is available, a BPM clock
+   (tap-tempo or manual Up/Down) drives beat intensity via exponential
+   decay from beat onset.
+
+Beat intensity modulates mandala parameters:
+- Zoom pulses outward on each beat
+- Colors shift and brighten
+- Rotation speed kicks briefly
+- Julia parameter orbit widens
+
+Eight transparent fractal layers composite for depth.
+
+### Live capture setup (macOS)
+
+macOS does not expose system audio as a capturable device. Install
+[BlackHole](https://github.com/ExistentialAudio/BlackHole) (free, open
+source), then create a Multi-Output Device in Audio MIDI Setup that sends
+audio to both your speakers and BlackHole. Beat auto-detects devices whose
+name contains "blackhole", "loopback", or "monitor".
 
 ## Commit Conventions
 

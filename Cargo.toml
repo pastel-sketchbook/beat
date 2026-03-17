@@ -19,4 +19,5 @@ transparent = []
 
 [dependencies]
 bevy = "0.18.1"
-rodio = "0.20"
+cpal = "~0.15"
+rodio = "~0.20"

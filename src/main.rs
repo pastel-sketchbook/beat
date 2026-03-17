@@ -13,11 +13,14 @@
 //!   Q           — quit
 
 use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::{Shader, ShaderRef};
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin, MeshMaterial2d};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::Source;
 
 use beat::*;
@@ -130,7 +133,6 @@ struct LayerHandles(Vec<Handle<MandalaMaterial>>);
 struct BeatState {
     bpm: f32,
     intensity: f32,
-    beat_count: u32,
     /// Recent tap timestamps for tap-tempo detection.
     tap_times: Vec<f32>,
 }
@@ -140,7 +142,6 @@ impl Default for BeatState {
         Self {
             bpm: DEFAULT_BPM,
             intensity: 0.0,
-            beat_count: 0,
             tap_times: Vec::new(),
         }
     }
@@ -171,6 +172,14 @@ struct PlaybackTracker {
     started: bool,
 }
 
+/// Real-time audio capture from a system input device (e.g. BlackHole loopback).
+/// The audio callback thread writes RMS energy atomically; the Bevy system reads it.
+#[derive(Resource)]
+struct LiveAudioCapture {
+    /// Latest RMS energy from the audio callback (f32 bits stored as u32).
+    energy: Arc<AtomicU32>,
+}
+
 // --- Main --------------------------------------------------------------------
 
 fn main() {
@@ -197,7 +206,7 @@ fn main() {
         .init_resource::<AnimationTime>()
         .init_resource::<BeatState>()
         .init_resource::<PlaybackTracker>()
-        .add_systems(Startup, (setup, analyze_audio).chain())
+        .add_systems(Startup, (setup, analyze_audio, setup_live_capture).chain())
         .add_systems(
             Update,
             (
@@ -238,7 +247,7 @@ fn setup(
                 alpha,
                 zoom: DEFAULT_ZOOM,
                 rotation: 0.0,
-                layer_depth: i as f32 / (NUM_LAYERS - 1) as f32,
+                layer_depth: i as f32 / NUM_LAYERS.saturating_sub(1) as f32,
                 beat_intensity: 0.0,
                 _pad2: 0.0,
                 _pad3: 0.0,
@@ -352,6 +361,129 @@ fn track_playback_start(
     }
 }
 
+// --- Live audio capture ------------------------------------------------------
+
+/// Startup system: open a real-time input stream for system audio capture.
+/// Prefers loopback devices (BlackHole, Monitor) over the default microphone.
+fn setup_live_capture(mut commands: Commands) {
+    let host = cpal::default_host();
+
+    // Log available input devices for discoverability.
+    if let Ok(devices) = host.input_devices() {
+        let names: Vec<String> = devices.filter_map(|d| d.name().ok()).collect();
+        info!("Available input devices: {names:?}");
+    }
+
+    // Prefer loopback devices; fall back to default input.
+    let device = find_loopback_device(&host).or_else(|| host.default_input_device());
+
+    let Some(device) = device else {
+        info!("No input audio device — live capture unavailable");
+        return;
+    };
+
+    let device_name = device.name().unwrap_or_else(|_| "Unknown".into());
+
+    let config = match device.default_input_config() {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Cannot get input config for {device_name}: {e}");
+            return;
+        }
+    };
+
+    let energy = Arc::new(AtomicU32::new(0));
+    let energy_a = energy.clone();
+    let energy_b = energy.clone();
+    let sample_format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+
+    let stream = match sample_format {
+        cpal::SampleFormat::F32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                energy_a.store(rms_f32(data).to_bits(), Ordering::Relaxed);
+            },
+            |err: cpal::StreamError| eprintln!("Audio capture error: {err}"),
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                energy_b.store(rms_i16(data).to_bits(), Ordering::Relaxed);
+            },
+            |err: cpal::StreamError| eprintln!("Audio capture error: {err}"),
+            None,
+        ),
+        fmt => {
+            warn!("Unsupported sample format {fmt:?} on {device_name}");
+            return;
+        }
+    };
+
+    let stream = match stream {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("Failed to open input stream on {device_name}: {e}");
+            return;
+        }
+    };
+
+    if let Err(e) = stream.play() {
+        warn!("Failed to start capture on {device_name}: {e}");
+        return;
+    }
+
+    info!("Live audio capture started: {device_name}");
+
+    // Intentionally leak the stream so it lives for the entire process.
+    // cpal::Stream is !Send so it cannot be stored in a Bevy Resource.
+    std::mem::forget(stream);
+
+    commands.insert_resource(LiveAudioCapture { energy });
+}
+
+/// Search for a loopback/monitor input device by name.
+fn find_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
+    let devices = host.input_devices().ok()?;
+    for device in devices {
+        if let Ok(name) = device.name() {
+            let lower = name.to_lowercase();
+            if lower.contains("blackhole")
+                || lower.contains("loopback")
+                || lower.contains("monitor")
+            {
+                info!("Found loopback device: {name}");
+                return Some(device);
+            }
+        }
+    }
+    None
+}
+
+fn rms_f32(data: &[f32]) -> f32 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    (data.iter().map(|s| s * s).sum::<f32>() / data.len() as f32).sqrt()
+}
+
+fn rms_i16(data: &[i16]) -> f32 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let scale = 1.0 / i16::MAX as f32;
+    (data
+        .iter()
+        .map(|&s| {
+            let f = s as f32 * scale;
+            f * f
+        })
+        .sum::<f32>()
+        / data.len() as f32)
+        .sqrt()
+}
+
 // --- Input -------------------------------------------------------------------
 
 fn handle_input(
@@ -437,6 +569,7 @@ fn update_beat(
     mut beat: ResMut<BeatState>,
     envelope: Option<Res<EnergyEnvelope>>,
     tracker: Res<PlaybackTracker>,
+    live_capture: Option<Res<LiveAudioCapture>>,
 ) {
     if config.animating {
         anim_time.elapsed += time.delta_secs();
@@ -444,31 +577,46 @@ fn update_beat(
 
     let delta = time.delta_secs();
 
-    // --- Energy mode: drive intensity from pre-computed audio RMS -----------
-    if let Some(ref env) = envelope {
-        if tracker.started {
-            // Compute current playback position in seconds.
-            let now = time.elapsed_secs();
-            let pos = if tracker.playing {
-                tracker.accumulated + (now - tracker.start_time)
-            } else {
-                tracker.accumulated
-            };
+    // --- Live capture mode: real-time system audio -------------------------
+    if let Some(ref capture) = live_capture {
+        let raw = f32::from_bits(capture.energy.load(Ordering::Relaxed));
+        // Raw RMS from typical music is ~0.05–0.3; scale up for visual impact.
+        let target = (raw * 4.0).clamp(0.0, 1.0);
 
-            // Look up the energy frame (wraps for looping audio).
-            let frame = (pos * env.fps) as usize % env.values.len().max(1);
-            let raw = env.values[frame];
-            let target = (raw / env.peak).clamp(0.0, 1.0);
-
-            // Fast attack, exponential release smoothing.
-            if target > beat.intensity {
-                beat.intensity = target;
-            } else {
-                beat.intensity *= (-8.0 * delta).exp();
-            }
-
-            return;
+        if target > beat.intensity {
+            beat.intensity = target;
+        } else {
+            beat.intensity *= (-8.0 * delta).exp();
         }
+
+        return;
+    }
+
+    // --- Energy mode: drive intensity from pre-computed audio RMS -----------
+    if let Some(ref env) = envelope
+        && tracker.started
+    {
+        // Compute current playback position in seconds.
+        let now = time.elapsed_secs();
+        let pos = if tracker.playing {
+            tracker.accumulated + (now - tracker.start_time)
+        } else {
+            tracker.accumulated
+        };
+
+        // Look up the energy frame (wraps for looping audio).
+        let frame = (pos * env.fps) as usize % env.values.len().max(1);
+        let raw = env.values[frame];
+        let target = (raw / env.peak).clamp(0.0, 1.0);
+
+        // Fast attack, exponential release smoothing.
+        if target > beat.intensity {
+            beat.intensity = target;
+        } else {
+            beat.intensity *= (-8.0 * delta).exp();
+        }
+
+        return;
     }
 
     // --- BPM fallback mode -------------------------------------------------
@@ -481,12 +629,6 @@ fn update_beat(
     // Exponential decay from beat onset — sharp attack, smooth falloff.
     let decay_rate = 6.0;
     beat.intensity = (-phase * decay_rate).exp();
-
-    // Track beat count for potential future use (e.g. accent on bar).
-    let current = (t / beat_duration) as u32;
-    if current != beat.beat_count {
-        beat.beat_count = current;
-    }
 }
 
 // --- Per-frame material update -----------------------------------------------
@@ -520,7 +662,7 @@ fn update_materials(
         mat.params.alpha = alpha;
         mat.params.zoom = config.zoom + zoom_offset;
         mat.params.rotation = t * rot_speed * 0.3;
-        mat.params.layer_depth = i as f32 / (NUM_LAYERS - 1) as f32;
+        mat.params.layer_depth = i as f32 / NUM_LAYERS.saturating_sub(1) as f32;
         mat.params.beat_intensity = beat.intensity;
     }
 }

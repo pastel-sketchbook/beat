@@ -4,6 +4,9 @@
 # Cargo lock is committed for binaries
 # Cargo.lock
 
+# Environment / secrets
+.env*
+
 # OS files
 .DS_Store
 Thumbs.db
