@@ -18,6 +18,7 @@ pub struct Prefs {
     pub capture: bool,
     pub theme: u32,
     pub autopilot: bool,
+    pub auto_theme: bool,
 }
 
 impl Default for Prefs {
@@ -30,6 +31,7 @@ impl Default for Prefs {
             capture: false,
             theme: 0,
             autopilot: false,
+            auto_theme: true,
         }
     }
 }

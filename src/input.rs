@@ -127,7 +127,9 @@ pub fn handle_input(
     // Audio profile — cycle with P key.
     if keyboard.just_pressed(KeyCode::KeyP) {
         *profile = profile.next();
-        config.theme = profile.default_theme();
+        if config.auto_theme {
+            config.theme = profile.default_theme();
+        }
         // Keep avg_energy at its current value so the onset detector doesn't
         // see a false spike from dividing by near-zero.  The EMA will
         // recalibrate naturally at the new profile's rate.
@@ -148,6 +150,7 @@ pub fn handle_input(
     // Theme — cycle with M key.
     if keyboard.just_pressed(KeyCode::KeyM) {
         MandalaFacade::cycle_theme(&mut config);
+        config.auto_theme = false; // User manually chose a theme, decoupling from profile defaults
         hud.message = format!("Theme: {}", MandalaFacade::theme_name(config.theme));
         hud.visible_timer = HUD_DISPLAY_DURATION;
         info!("Theme changed: {}", MandalaFacade::theme_name(config.theme));
@@ -177,6 +180,7 @@ pub fn handle_input(
         prefs.capture = live_capture.as_ref().is_some_and(|c| c.enabled);
         prefs.theme = config.theme;
         prefs.autopilot = config.autopilot;
+        prefs.auto_theme = config.auto_theme;
         prefs.save();
     }
 }

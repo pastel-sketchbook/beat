@@ -139,6 +139,7 @@ pub struct MandalaConfig {
     pub animating: bool,
     pub theme: u32,
     pub autopilot: bool,
+    pub auto_theme: bool,
 }
 
 impl Default for MandalaConfig {
@@ -150,6 +151,7 @@ impl Default for MandalaConfig {
             animating: true,
             theme: 0,
             autopilot: false,
+            auto_theme: true,
         }
     }
 }
@@ -229,6 +231,7 @@ fn main() {
             animating: true,
             theme: prefs.theme,
             autopilot: prefs.autopilot,
+            auto_theme: prefs.auto_theme,
         })
         .insert_resource(BeatState {
             bpm: prefs.bpm,
