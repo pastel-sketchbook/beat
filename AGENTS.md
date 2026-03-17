@@ -42,6 +42,7 @@ cargo run --release --features window-offset,transparent
 | Left / Right | Zoom in / out                 |
 | F / D        | Increase / decrease folds     |
 | G / H        | Increase / decrease trefoil   |
+| C            | Toggle live audio capture      |
 | Q            | Quit                          |
 
 ## Commands

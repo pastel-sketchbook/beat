@@ -11,6 +11,7 @@
 //!   Left / Right— zoom in / out
 //!   F / D       — increase / decrease fold symmetry
 //!   G / H       — increase / decrease trefoil modulation
+//!   C           — toggle live audio capture (loopback device)
 //!   Q           — quit
 
 use std::io::Cursor;
@@ -179,13 +180,38 @@ struct PlaybackTracker {
     started: bool,
 }
 
-/// Real-time audio capture from a system input device (e.g. BlackHole loopback).
+/// Real-time audio capture from a system loopback device (e.g. BlackHole).
 /// The audio callback thread writes RMS energy atomically; the Bevy system reads it.
+/// Capture is OFF by default — press C to toggle.
 #[derive(Resource)]
 struct LiveAudioCapture {
     /// Latest RMS energy from the audio callback (f32 bits stored as u32).
     energy: Arc<AtomicU32>,
+    /// Whether capture is actively driving beat intensity.
+    enabled: bool,
+    /// Name of the loopback device (for HUD display).
+    device_name: String,
 }
+
+/// Controls the on-screen parameter HUD — shown briefly when any parameter changes.
+#[derive(Resource, Default)]
+struct ParamHud {
+    /// Seconds remaining before the HUD hides. Zero = hidden.
+    visible_timer: f32,
+    /// The message currently displayed.
+    message: String,
+}
+
+/// How long (seconds) the parameter HUD stays visible after a change.
+const HUD_DISPLAY_DURATION: f32 = 2.0;
+
+/// Marker component for the parameter HUD text entity.
+#[derive(Component)]
+struct ParamHudText;
+
+/// Marker component for the persistent capture status indicator.
+#[derive(Component)]
+struct CaptureStatusText;
 
 // --- Facade ------------------------------------------------------------------
 
@@ -198,6 +224,14 @@ struct LiveAudioCapture {
 struct MandalaFacade;
 
 impl MandalaFacade {
+    // --- Capture toggle ---
+
+    /// Toggle live capture and return (enabled, device_name).
+    fn toggle_capture(capture: &mut LiveAudioCapture) -> (bool, &str) {
+        capture.enabled = !capture.enabled;
+        (capture.enabled, &capture.device_name)
+    }
+
     // --- Config mutations ---
 
     fn increase_folds(config: &mut MandalaConfig) {
@@ -234,12 +268,10 @@ impl MandalaFacade {
 
     fn increase_bpm(beat: &mut BeatState) {
         beat.bpm = (beat.bpm + BPM_STEP).min(MAX_BPM);
-        info!("BPM: {:.0}", beat.bpm);
     }
 
     fn decrease_bpm(beat: &mut BeatState) {
         beat.bpm = (beat.bpm - BPM_STEP).max(MIN_BPM);
-        info!("BPM: {:.0}", beat.bpm);
     }
 
     fn tap_tempo(beat: &mut BeatState, now: f32) {
@@ -255,7 +287,6 @@ impl MandalaFacade {
             let avg = intervals.iter().sum::<f32>() / intervals.len() as f32;
             if avg > 0.0 {
                 beat.bpm = (60.0 / avg).clamp(MIN_BPM, MAX_BPM);
-                info!("Tap tempo: {:.0} BPM", beat.bpm);
             }
         }
     }
@@ -318,6 +349,7 @@ fn main() {
         .init_resource::<AnimationTime>()
         .init_resource::<BeatState>()
         .init_resource::<PlaybackTracker>()
+        .init_resource::<ParamHud>()
         .add_systems(Startup, (setup, analyze_audio, setup_live_capture).chain())
         .add_systems(
             Update,
@@ -328,6 +360,8 @@ fn main() {
                 handle_input,
                 update_beat,
                 update_materials,
+                update_param_hud,
+                update_capture_status,
                 handle_quit,
             ),
         )
@@ -389,8 +423,45 @@ fn setup(
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
     info!("Place audio at assets/music/track.ogg");
     info!(
-        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  Q=quit"
+        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  Q=quit"
     );
+
+    // Parameter HUD — hidden by default, shown when any parameter changes.
+    commands.spawn((
+        ParamHudText,
+        Text::new(""),
+        TextFont {
+            font_size: 32.0,
+            ..default()
+        },
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+        TextLayout::new_with_justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(24.0),
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            ..default()
+        },
+        Visibility::Hidden,
+    ));
+
+    // Persistent capture status indicator — bottom-left corner.
+    commands.spawn((
+        CaptureStatusText,
+        Text::new(""),
+        TextFont {
+            font_size: 24.0,
+            ..default()
+        },
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(12.0),
+            left: Val::Px(16.0),
+            ..default()
+        },
+    ));
 }
 
 // --- Audio energy analysis ---------------------------------------------------
@@ -478,7 +549,8 @@ fn track_playback_start(
 // --- Live audio capture ------------------------------------------------------
 
 /// Startup system: open a real-time input stream for system audio capture.
-/// Prefers loopback devices (BlackHole, Monitor) over the default microphone.
+/// Only uses loopback devices (BlackHole, Monitor) — never the microphone.
+/// Capture is OFF by default; press C to toggle.
 fn setup_live_capture(mut commands: Commands) {
     let host = cpal::default_host();
 
@@ -488,11 +560,9 @@ fn setup_live_capture(mut commands: Commands) {
         info!("Available input devices: {names:?}");
     }
 
-    // Prefer loopback devices; fall back to default input.
-    let device = find_loopback_device(&host).or_else(|| host.default_input_device());
-
-    let Some(device) = device else {
-        info!("No input audio device — live capture unavailable");
+    // Only use loopback devices — do NOT fall back to the microphone.
+    let Some(device) = find_loopback_device(&host) else {
+        info!("No loopback device found — install BlackHole for live capture (C to toggle)");
         return;
     };
 
@@ -548,13 +618,17 @@ fn setup_live_capture(mut commands: Commands) {
         return;
     }
 
-    info!("Live audio capture started: {device_name}");
+    info!("Loopback device ready: {device_name} (capture OFF — press C to toggle)");
 
     // Intentionally leak the stream so it lives for the entire process.
     // cpal::Stream is !Send so it cannot be stored in a Bevy Resource.
     std::mem::forget(stream);
 
-    commands.insert_resource(LiveAudioCapture { energy });
+    commands.insert_resource(LiveAudioCapture {
+        energy,
+        enabled: false,
+        device_name,
+    });
 }
 
 /// Search for a loopback/monitor input device by name.
@@ -606,6 +680,8 @@ fn handle_input(
     mut config: ResMut<MandalaConfig>,
     mut beat: ResMut<BeatState>,
     mut tracker: ResMut<PlaybackTracker>,
+    mut hud: ResMut<ParamHud>,
+    mut live_capture: Option<ResMut<LiveAudioCapture>>,
     audio_sinks: Query<&AudioSink>,
 ) {
     // Play / pause music and animation.
@@ -628,38 +704,73 @@ fn handle_input(
     // Tap tempo — tap T repeatedly to detect BPM.
     if keyboard.just_pressed(KeyCode::KeyT) {
         MandalaFacade::tap_tempo(&mut beat, time.elapsed_secs());
+        hud.message = format!("BPM: {:.0}", beat.bpm);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
 
     // Manual BPM adjustment.
     if keyboard.just_pressed(KeyCode::ArrowUp) {
         MandalaFacade::increase_bpm(&mut beat);
+        hud.message = format!("BPM: {:.0}", beat.bpm);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
     if keyboard.just_pressed(KeyCode::ArrowDown) {
         MandalaFacade::decrease_bpm(&mut beat);
+        hud.message = format!("BPM: {:.0}", beat.bpm);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
 
     // Zoom.
     if keyboard.pressed(KeyCode::ArrowRight) {
         MandalaFacade::zoom_in(&mut config);
+        hud.message = format!("Zoom: {:.2}", config.zoom);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
     if keyboard.pressed(KeyCode::ArrowLeft) {
         MandalaFacade::zoom_out(&mut config);
+        hud.message = format!("Zoom: {:.2}", config.zoom);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
 
     // Fold symmetry.
     if keyboard.just_pressed(KeyCode::KeyF) {
         MandalaFacade::increase_folds(&mut config);
+        hud.message = format!("Folds: {:.0}", config.folds);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
     if keyboard.just_pressed(KeyCode::KeyD) {
         MandalaFacade::decrease_folds(&mut config);
+        hud.message = format!("Folds: {:.0}", config.folds);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
 
     // Trefoil modulation.
     if keyboard.just_pressed(KeyCode::KeyG) {
         MandalaFacade::increase_trefoil(&mut config);
+        hud.message = format!("Trefoil: {:.1}", config.trefoil);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
     if keyboard.just_pressed(KeyCode::KeyH) {
         MandalaFacade::decrease_trefoil(&mut config);
+        hud.message = format!("Trefoil: {:.1}", config.trefoil);
+        hud.visible_timer = HUD_DISPLAY_DURATION;
+    }
+
+    // Live capture toggle.
+    if keyboard.just_pressed(KeyCode::KeyC) {
+        if let Some(ref mut capture) = live_capture {
+            let (on, name) = MandalaFacade::toggle_capture(capture);
+            if on {
+                hud.message = format!("Capture: ON ({name})");
+                info!("Live capture enabled: {name}");
+            } else {
+                hud.message = "Capture: OFF".into();
+                info!("Live capture disabled");
+            }
+        } else {
+            hud.message = "No loopback device".into();
+        }
+        hud.visible_timer = HUD_DISPLAY_DURATION;
     }
 }
 
@@ -681,7 +792,9 @@ fn update_beat(
     let delta = time.delta_secs();
 
     // --- Live capture mode: real-time system audio -------------------------
-    if let Some(ref capture) = live_capture {
+    if let Some(ref capture) = live_capture
+        && capture.enabled
+    {
         let raw = f32::from_bits(capture.energy.load(Ordering::Relaxed));
         // Raw RMS from typical music is ~0.05–0.3; scale up for visual impact.
         let target = (raw * 4.0).clamp(0.0, 1.0);
@@ -751,5 +864,53 @@ fn update_materials(
         };
 
         MandalaFacade::apply_layer_params(&mut mat.params, &config, &beat, t, i);
+    }
+}
+
+// --- Parameter HUD -----------------------------------------------------------
+
+fn update_param_hud(
+    time: Res<Time>,
+    mut hud: ResMut<ParamHud>,
+    mut query: Query<(&mut Text, &mut Visibility), With<ParamHudText>>,
+) {
+    if hud.visible_timer <= 0.0 {
+        return;
+    }
+
+    hud.visible_timer -= time.delta_secs();
+
+    for (mut text, mut vis) in &mut query {
+        if hud.visible_timer > 0.0 {
+            **text = hud.message.clone();
+            *vis = Visibility::Visible;
+        } else {
+            hud.visible_timer = 0.0;
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
+// --- Capture status indicator ------------------------------------------------
+
+fn update_capture_status(
+    live_capture: Option<Res<LiveAudioCapture>>,
+    mut query: Query<(&mut Text, &mut TextColor), With<CaptureStatusText>>,
+) {
+    for (mut text, mut color) in &mut query {
+        match live_capture {
+            Some(ref cap) if cap.enabled => {
+                **text = "))) C".into();
+                *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.8));
+            }
+            Some(_) => {
+                **text = ")   C".into();
+                *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.25));
+            }
+            None => {
+                **text = "x   C".into();
+                *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.15));
+            }
+        }
     }
 }
