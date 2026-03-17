@@ -120,9 +120,10 @@ drifting between beats so the pattern never looks static.
 ### C — toggle live capture
 
 Toggles `LiveAudioCapture.enabled`. When ON, real-time RMS energy from the
-loopback device drives `beat_intensity` (fast attack, `exp(-8*dt)` release).
-This is the highest-priority intensity source — it overrides both file
-energy and BPM fallback.
+loopback device is processed through onset detection (see
+[0002_onset_detection.md](0002_onset_detection.md)) with parameters from
+the current `AudioProfile`. This is the highest-priority intensity source —
+it overrides both file energy and BPM fallback.
 
 `beat_intensity` (0.0–1.0) modulates five things simultaneously in the
 shader:
@@ -141,6 +142,14 @@ and trefoil lobe swelling when trefoil > 0.
 ### Q — quit
 
 Exits the application. No visual effect.
+
+### P — cycle audio profile
+
+Cycles `AudioProfile` through Default → Rock → Classical → News → Default.
+See [0002_onset_detection.md](0002_onset_detection.md) for the parameter
+table. Resets `BeatState.avg_energy` to 0.0 on each switch so the EMA
+recalibrates immediately. The current profile is shown in the bottom-right
+corner with an emoji icon. Profiles are not persisted.
 
 ## Design details
 
@@ -161,9 +170,10 @@ since the visualiser runs until quit.
 ### RMS gain scaling
 
 Raw RMS from typical music at normal volume is in the 0.05–0.3 range. A
-fixed 4x gain (`(raw * 4.0).clamp(0.0, 1.0)`) maps this to a visually
-useful 0.0–1.0 range. A future improvement could track a running peak for
-automatic gain normalisation.
+fixed 3x gain (`(raw * 3.0).clamp(0.0, 1.0)`) maps this to a usable
+range. This scaled energy is then fed into onset detection (see
+[0002_onset_detection.md](0002_onset_detection.md)) rather than used
+directly as beat intensity.
 
 ### Device selection heuristic
 

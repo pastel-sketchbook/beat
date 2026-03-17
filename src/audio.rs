@@ -6,8 +6,8 @@
 //! - `track_playback_start` detects when Bevy's AudioSink starts playing.
 
 use std::io::Cursor;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::Source;
@@ -81,6 +81,8 @@ fn compute_energy_envelope(path: &str) -> Option<EnergyEnvelope> {
 
     // Compute RMS energy in windows at 60 fps.
     let fps = 60.0_f32;
+    // Cast is safe: sample_rate (≤384 kHz) fits in f32 without precision loss;
+    // result is clamped non-negative and checked for zero on the next line.
     let window = (sample_rate as f32 / fps).max(0.0) as usize;
     if window == 0 {
         return None;

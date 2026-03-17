@@ -43,6 +43,7 @@ cargo run --release --features window-offset,transparent
 | F / D        | Increase / decrease folds     |
 | G / H        | Increase / decrease trefoil   |
 | C            | Toggle live audio capture      |
+| P            | Cycle audio profile (Default/Rock/Classical/News) |
 | Q            | Quit                          |
 
 ## Commands

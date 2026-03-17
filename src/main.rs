@@ -12,6 +12,7 @@
 //!   F / D       — increase / decrease fold symmetry
 //!   G / H       — increase / decrease trefoil modulation
 //!   C           — toggle live audio capture (loopback device)
+//!   P           — cycle audio profile (Default / Rock / Classical / News)
 //!   Q           — quit
 
 mod audio;
@@ -31,11 +32,103 @@ use beat::*;
 
 use audio::{EnergyEnvelope, LiveAudioCapture, PlaybackTracker};
 use facade::MandalaFacade;
-use hud::{CaptureStatusText, EmojiAvailable, ParamHudText};
-use material::{MandalaMaterial, MandalaParams, LAYER_PRESETS, NUM_LAYERS, SHADER_HANDLE};
+use hud::{CaptureStatusText, EmojiAvailable, ParamHudText, ProfileStatusText};
+use material::{LAYER_PRESETS, MandalaMaterial, MandalaParams, NUM_LAYERS, SHADER_HANDLE};
 use prefs::{Prefs, load_emoji_font};
 
 // --- Resources ---------------------------------------------------------------
+
+/// Audio profile — tunes onset detection for different content types.
+/// Cycle with P key.
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AudioProfile {
+    #[default]
+    Default,
+    Rock,
+    Classical,
+    News,
+}
+
+impl AudioProfile {
+    /// Cycle to the next profile.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Default => Self::Rock,
+            Self::Rock => Self::Classical,
+            Self::Classical => Self::News,
+            Self::News => Self::Default,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Rock => "Rock",
+            Self::Classical => "Classical",
+            Self::News => "News",
+        }
+    }
+
+    /// Emoji icon for the profile status indicator.
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Self::Default => "\u{1F3B5}",   // 🎵
+            Self::Rock => "\u{1F3B8}",      // 🎸
+            Self::Classical => "\u{1F3BB}", // 🎻
+            Self::News => "\u{1F399}",      // 🎙
+        }
+    }
+
+    /// ASCII fallback for the profile status indicator.
+    pub fn ascii(self) -> &'static str {
+        match self {
+            Self::Default => "~ Default",
+            Self::Rock => "# Rock",
+            Self::Classical => "~ Classical",
+            Self::News => ". News",
+        }
+    }
+
+    /// Gain applied to raw RMS to map typical levels into 0.0–1.0.
+    pub fn rms_gain(self) -> f32 {
+        match self {
+            Self::Default => 3.0,
+            Self::Rock => 3.0,
+            Self::Classical => 2.5,
+            Self::News => 4.0,
+        }
+    }
+
+    /// EMA smoothing rate — higher adapts faster to volume changes.
+    pub fn energy_avg_rate(self) -> f32 {
+        match self {
+            Self::Default => 3.0,   // ~0.33s window
+            Self::Rock => 2.0,      // ~0.5s — slow, so sustained guitar becomes baseline
+            Self::Classical => 1.5, // ~0.67s — very slow, catches bowing attacks against long notes
+            Self::News => 5.0,      // ~0.2s — fast, adapts to speech/silence transitions
+        }
+    }
+
+    /// How much above the running average triggers a full beat.
+    pub fn onset_sensitivity(self) -> f32 {
+        match self {
+            Self::Default => 2.0,
+            Self::Rock => 2.5, // higher — needs to catch drum hits above wall of guitar
+            Self::Classical => 3.0, // highest — subtle bowing attacks need amplification
+            Self::News => 1.5, // lower — speech doesn't have huge spikes
+        }
+    }
+
+    /// Exponential decay rate — higher = punchier, faster falloff.
+    pub fn beat_decay_rate(self) -> f32 {
+        match self {
+            Self::Default => 16.0,
+            Self::Rock => 20.0,      // punchy — each hit is distinct
+            Self::Classical => 12.0, // graceful — pulses linger to match flowing music
+            Self::News => 24.0,      // crispest — syllable onset, quick return to calm
+        }
+    }
+}
 
 #[derive(Resource)]
 pub struct MandalaConfig {
@@ -73,6 +166,8 @@ pub struct BeatState {
     pub intensity: f32,
     /// Recent tap timestamps for tap-tempo detection.
     pub tap_times: Vec<f32>,
+    /// Running average of audio energy for onset detection (EMA).
+    pub avg_energy: f32,
 }
 
 impl Default for BeatState {
@@ -81,6 +176,7 @@ impl Default for BeatState {
             bpm: DEFAULT_BPM,
             intensity: 0.0,
             tap_times: Vec::new(),
+            avg_energy: 0.0,
         }
     }
 }
@@ -132,6 +228,7 @@ fn main() {
         .init_resource::<AnimationTime>()
         .init_resource::<PlaybackTracker>()
         .init_resource::<ParamHud>()
+        .init_resource::<AudioProfile>()
         .add_systems(
             Startup,
             (
@@ -153,6 +250,7 @@ fn main() {
                 update_materials,
                 hud::update_param_hud,
                 hud::update_capture_status,
+                hud::update_profile_status,
                 handle_quit,
             ),
         )
@@ -215,7 +313,7 @@ fn setup(
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
     info!("Place audio at assets/music/track.ogg");
     info!(
-        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  Q=quit"
+        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  Q=quit"
     );
 
     // Parameter HUD — hidden by default, shown when any parameter changes.
@@ -251,7 +349,7 @@ fn setup(
     commands.spawn((
         CaptureStatusText,
         Text::new(""),
-        text_font,
+        text_font.clone(),
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
         Node {
             position_type: PositionType::Absolute,
@@ -260,15 +358,49 @@ fn setup(
             ..default()
         },
     ));
+
+    // Audio profile indicator — bottom-right corner.
+    commands.spawn((
+        ProfileStatusText,
+        Text::new(""),
+        text_font,
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
+        TextLayout::new_with_justify(Justify::Right),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(12.0),
+            right: Val::Px(16.0),
+            ..default()
+        },
+    ));
 }
 
 // --- Beat tracking -----------------------------------------------------------
 
+/// Convert raw energy into an onset-detected beat target.
+///
+/// Compares instantaneous energy against a running average (EMA). Returns
+/// a value in 0.0–1.0 proportional to how much the energy exceeds the
+/// average — i.e. it reacts to *changes* in loudness, not absolute level.
+fn onset_target(energy: f32, avg: &mut f32, delta: f32, avg_rate: f32, sensitivity: f32) -> f32 {
+    let alpha = (avg_rate * delta).min(1.0);
+    *avg = *avg * (1.0 - alpha) + energy * alpha;
+
+    if *avg > 0.01 {
+        ((energy / *avg) - 1.0).max(0.0) * sensitivity
+    } else {
+        energy
+    }
+    .clamp(0.0, 1.0)
+}
+
+#[allow(clippy::too_many_arguments)] // Bevy system — parameters are injected by the ECS.
 fn update_beat(
     time: Res<Time>,
     mut anim_time: ResMut<AnimationTime>,
     config: Res<MandalaConfig>,
     mut beat: ResMut<BeatState>,
+    profile: Res<AudioProfile>,
     envelope: Option<Res<EnergyEnvelope>>,
     tracker: Res<PlaybackTracker>,
     live_capture: Option<Res<LiveAudioCapture>>,
@@ -284,13 +416,19 @@ fn update_beat(
         && capture.enabled
     {
         let raw = f32::from_bits(capture.energy.load(Ordering::Relaxed));
-        // Raw RMS from typical music is ~0.05–0.3; scale up for visual impact.
-        let target = (raw * 4.0).clamp(0.0, 1.0);
+        let energy = (raw * profile.rms_gain()).clamp(0.0, 1.0);
+        let target = onset_target(
+            energy,
+            &mut beat.avg_energy,
+            delta,
+            profile.energy_avg_rate(),
+            profile.onset_sensitivity(),
+        );
 
         if target > beat.intensity {
             beat.intensity = target;
         } else {
-            beat.intensity *= (-8.0 * delta).exp();
+            beat.intensity *= (-profile.beat_decay_rate() * delta).exp();
         }
 
         return;
@@ -309,15 +447,21 @@ fn update_beat(
         };
 
         // Look up the energy frame (wraps for looping audio).
+        // Cast is safe: pos * fps is clamped non-negative; modulo keeps index in bounds.
         let frame = (pos * env.fps).max(0.0) as usize % env.values.len().max(1);
-        let raw = env.values[frame];
-        let target = (raw / env.peak).clamp(0.0, 1.0);
+        let energy = (env.values[frame] / env.peak).clamp(0.0, 1.0);
+        let target = onset_target(
+            energy,
+            &mut beat.avg_energy,
+            delta,
+            profile.energy_avg_rate(),
+            profile.onset_sensitivity(),
+        );
 
-        // Fast attack, exponential release smoothing.
         if target > beat.intensity {
             beat.intensity = target;
         } else {
-            beat.intensity *= (-8.0 * delta).exp();
+            beat.intensity *= (-profile.beat_decay_rate() * delta).exp();
         }
 
         return;

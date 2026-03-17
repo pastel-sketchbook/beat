@@ -1,5 +1,6 @@
 //! Keyboard input handling system.
 
+use crate::AudioProfile;
 use crate::audio::LiveAudioCapture;
 use crate::facade::MandalaFacade;
 use crate::hud::HUD_DISPLAY_DURATION;
@@ -16,6 +17,7 @@ pub fn handle_input(
     mut tracker: ResMut<audio::PlaybackTracker>,
     mut hud: ResMut<ParamHud>,
     mut prefs: ResMut<Prefs>,
+    mut profile: ResMut<AudioProfile>,
     mut live_capture: Option<ResMut<LiveAudioCapture>>,
     audio_sinks: Query<&AudioSink>,
 ) {
@@ -119,6 +121,15 @@ pub fn handle_input(
         }
         hud.visible_timer = HUD_DISPLAY_DURATION;
         dirty = true;
+    }
+
+    // Audio profile — cycle with P key.
+    if keyboard.just_pressed(KeyCode::KeyP) {
+        *profile = profile.next();
+        beat.avg_energy = 0.0; // reset EMA so it recalibrates to new profile
+        hud.message = format!("Profile: {}", profile.name());
+        hud.visible_timer = HUD_DISPLAY_DURATION;
+        info!("Audio profile: {}", profile.name());
     }
 
     // Persist prefs when any value changed.

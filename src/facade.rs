@@ -4,7 +4,7 @@
 //! toggle) and per-layer material updates flow through `MandalaFacade`.
 
 use crate::audio::LiveAudioCapture;
-use crate::material::{MandalaParams, LAYER_PRESETS, NUM_LAYERS};
+use crate::material::{LAYER_PRESETS, MandalaParams, NUM_LAYERS};
 use crate::*;
 
 /// Facade pattern: provides a unified, simplified interface for all mandala

@@ -28,13 +28,23 @@ A `beat_intensity` uniform drives zoom, colour, rotation, and orbit
 parameters. Three sources can feed that intensity, tried in priority order:
 
 1. **Live capture** -- Real-time RMS energy from a loopback device via
-   [cpal](https://crates.io/crates/cpal). Reacts to any audio playing on
-   the system (Spotify, browser, mpv, ffmpeg, etc.). OFF by default --
-   press **C** to toggle.
+   [cpal](https://crates.io/crates/cpal), processed through onset
+   detection. Reacts to any audio playing on the system (Spotify, browser,
+   etc.). OFF by default -- press **C** to toggle.
 2. **File energy** -- Pre-computed RMS envelope from `assets/music/track.ogg`
-   (60 fps windows, peak-normalised). Synced to Bevy's audio playback.
+   (60 fps windows, peak-normalised), also processed through onset detection.
 3. **BPM fallback** -- Exponential-decay pulse from a configurable BPM clock
    with tap-tempo support.
+
+### Onset Detection
+
+Raw RMS energy drives a continuous glow that fails to pulse on beats in
+genres with sustained energy (rock, orchestral). Beat v0.3 uses **adaptive
+onset detection**: an exponential moving average (EMA) tracks recent
+loudness, and only spikes above that average trigger visual beats. This
+correctly detects drum hits, bowing attacks, and accents regardless of
+overall volume. Audio profiles (P key) tune the detection parameters per
+genre.
 
 ## Live Capture Setup
 
@@ -77,7 +87,23 @@ assets/fonts/NotoEmoji-Regular.ttf           # works when running from project d
 | F / D | Increase / decrease folds | Changes kaleidoscope symmetry (4-32); most dramatic shape control |
 | G / H | Increase / decrease trefoil | 3-fold clover distortion, beat-gated (0.0-1.0) |
 | C | Toggle live capture | Enables/disables real-time system audio reactivity |
+| P | Cycle audio profile | Tunes onset detection for genre (Default / Rock / Classical / News) |
 | Q | Quit | |
+
+## Audio Profiles
+
+Press **P** to cycle through profiles that tune onset detection for
+different content types. The current profile is shown in the bottom-right
+corner with an emoji icon (or ASCII fallback).
+
+| Profile | Icon | Behaviour |
+|---------|------|-----------|
+| Default | 🎵 | Balanced — works for most music |
+| Rock | 🎸 | Slow average, high sensitivity — catches drum hits above a wall of guitar |
+| Classical | 🎻 | Slowest average, highest sensitivity — detects bowing attacks against sustained notes |
+| News | 🎙 | Fast average, low sensitivity — reacts to speech/silence transitions crisply |
+
+Profiles are **not persisted** — the app always starts in Default mode.
 
 ## Preferences
 
@@ -134,12 +160,19 @@ Launch with `open Beat.app` or drag to `/Applications`.
 ## Project Structure
 
 ```
-src/main.rs                 # Audio playback, capture, energy analysis, mandala layers
-src/lib.rs                  # Shared helpers: window config, constants, quit system
-assets/shaders/mandala.wgsl # WGSL fragment shader (Julia set + kaleidoscope + beat)
-assets/icon/                # App icon source (PNG, iconset, icns) and Info.plist
-assets/music/               # Place audio files here (ogg, mp3, wav, flac)
-docs/rationale/             # Architecture decision records
+src/
+  main.rs                     # App entry, resources, beat tracking, material update
+  lib.rs                      # Shared constants, window config, quit system
+  audio.rs                    # Audio capture (cpal), energy envelope, playback tracking
+  facade.rs                   # MandalaFacade — single interface for parameter mutations
+  hud.rs                      # HUD text, capture status, profile indicator
+  input.rs                    # Keyboard input handling
+  material.rs                 # GPU types, shader handle, layer presets
+  prefs.rs                    # Preferences persistence, emoji font loading
+assets/shaders/mandala.wgsl   # WGSL fragment shader (Julia set + kaleidoscope + beat)
+assets/icon/                  # App icon source (PNG, iconset, icns) and Info.plist
+assets/music/                 # Place audio files here (ogg, mp3, wav, flac)
+docs/rationale/               # Architecture decision records
 ```
 
 ## Tech Stack

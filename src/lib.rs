@@ -69,6 +69,7 @@ pub fn default_window() -> Window {
         transparent: true,
         #[cfg(feature = "transparent")]
         composite_alpha_mode: CompositeAlphaMode::PostMultiplied,
+        // Cast is safe: WINDOW_WIDTH/HEIGHT are compile-time constants well within u32 range.
         resolution: WindowResolution::new(WINDOW_WIDTH as u32, WINDOW_HEIGHT as u32),
         position: WindowPosition::Centered(MonitorSelection::Primary),
         ..default()

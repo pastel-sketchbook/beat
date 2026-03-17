@@ -1,5 +1,6 @@
-//! On-screen HUD: parameter display and capture status indicator.
+//! On-screen HUD: parameter display, capture status, and profile indicator.
 
+use crate::AudioProfile;
 use crate::audio::LiveAudioCapture;
 use crate::*;
 
@@ -13,6 +14,10 @@ pub struct ParamHudText;
 /// Marker component for the persistent capture status indicator.
 #[derive(Component)]
 pub struct CaptureStatusText;
+
+/// Marker component for the audio profile indicator (bottom-right).
+#[derive(Component)]
+pub struct ProfileStatusText;
 
 /// Whether the Noto Emoji font is available for the capture indicator.
 #[derive(Resource)]
@@ -64,5 +69,21 @@ pub fn update_capture_status(
                 *color = TextColor(Color::srgba(0.0, 1.0, 1.0, 0.15));
             }
         }
+    }
+}
+
+// --- Profile status indicator ------------------------------------------------
+
+pub fn update_profile_status(
+    profile: Res<AudioProfile>,
+    emoji: Res<EmojiAvailable>,
+    mut query: Query<&mut Text, With<ProfileStatusText>>,
+) {
+    for mut text in &mut query {
+        **text = if emoji.0 {
+            format!("{} {}", profile.emoji(), profile.name())
+        } else {
+            profile.ascii().into()
+        };
     }
 }
