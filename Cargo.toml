@@ -1,0 +1,21 @@
+[package]
+name = "beat"
+version = "0.1.0"
+edition = "2024"
+
+# Enable a small amount of optimization in the dev profile.
+[profile.dev]
+opt-level = 1
+
+# Enable a large amount of optimization in the dev profile for dependencies.
+[profile.dev.package."*"]
+opt-level = 3
+
+[features]
+# Enable window offset for local development
+window-offset = []
+# Enable transparent window background to see desktop wallpaper
+transparent = []
+
+[dependencies]
+bevy = "0.18.1"

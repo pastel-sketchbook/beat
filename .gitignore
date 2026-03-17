@@ -1,0 +1,22 @@
+# Rust build artifacts
+/target/
+
+# Cargo lock is committed for binaries
+# Cargo.lock
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Audio files (user-provided, not tracked)
+assets/music/*.ogg
+assets/music/*.mp3
+assets/music/*.wav
+assets/music/*.flac
