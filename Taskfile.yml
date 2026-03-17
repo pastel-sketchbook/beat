@@ -22,6 +22,11 @@ tasks:
           echo "Installed emoji font to ~/.config/beat/fonts/"
         fi
 
+  loc:
+    desc: Lines of code (requires tokei)
+    cmds:
+      - tokei src/ assets/shaders/
+
   bundle:
     desc: Build macOS .app bundle with Dock icon
     deps: [build]

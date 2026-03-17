@@ -17,6 +17,31 @@ pub use bevy::window::{PrimaryWindow, WindowPlugin, WindowPosition, WindowResolu
 pub const WINDOW_WIDTH: f32 = 1606.0;
 pub const WINDOW_HEIGHT: f32 = 1036.0;
 
+// BPM
+pub const DEFAULT_BPM: f32 = 120.0;
+pub const MIN_BPM: f32 = 40.0;
+pub const MAX_BPM: f32 = 240.0;
+pub const BPM_STEP: f32 = 1.0;
+
+// Fold symmetry
+pub const DEFAULT_FOLDS: f32 = 12.0;
+pub const MIN_FOLDS: f32 = 4.0;
+pub const MAX_FOLDS: f32 = 32.0;
+
+// Zoom
+pub const DEFAULT_ZOOM: f32 = 1.0;
+pub const ZOOM_SPEED: f32 = 0.02;
+pub const MIN_ZOOM: f32 = 0.2;
+pub const MAX_ZOOM: f32 = 5.0;
+
+// Trefoil modulation
+pub const DEFAULT_TREFOIL: f32 = 0.0;
+pub const TREFOIL_STEP: f32 = 0.1;
+pub const MAX_TREFOIL: f32 = 1.0;
+
+// Background
+pub const BACKGROUND_COLOR: Color = background_color(0.02, 0.01, 0.04, 1.0);
+
 // --- Helpers ---
 
 /// Construct the background `Color` with transparent support.
