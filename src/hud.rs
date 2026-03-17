@@ -76,14 +76,9 @@ pub fn update_capture_status(
 
 pub fn update_profile_status(
     profile: Res<AudioProfile>,
-    emoji: Res<EmojiAvailable>,
     mut query: Query<&mut Text, With<ProfileStatusText>>,
 ) {
     for mut text in &mut query {
-        **text = if emoji.0 {
-            format!("{} {}", profile.emoji(), profile.name())
-        } else {
-            profile.ascii().into()
-        };
+        **text = format!("[{}]", profile.name());
     }
 }

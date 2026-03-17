@@ -69,26 +69,6 @@ impl AudioProfile {
         }
     }
 
-    /// Emoji icon for the profile status indicator.
-    pub fn emoji(self) -> &'static str {
-        match self {
-            Self::Default => "\u{1F3B5}",   // 🎵
-            Self::Rock => "\u{1F3B8}",      // 🎸
-            Self::Classical => "\u{1F3BB}", // 🎻
-            Self::News => "\u{1F399}",      // 🎙
-        }
-    }
-
-    /// ASCII fallback for the profile status indicator.
-    pub fn ascii(self) -> &'static str {
-        match self {
-            Self::Default => "~ Default",
-            Self::Rock => "# Rock",
-            Self::Classical => "~ Classical",
-            Self::News => ". News",
-        }
-    }
-
     /// Gain applied to raw RMS to map typical levels into 0.0–1.0.
     pub fn rms_gain(self) -> f32 {
         match self {
@@ -363,10 +343,14 @@ fn setup(
     ));
 
     // Audio profile indicator — bottom-right corner.
+    // Use default font (not emoji font) so Latin glyphs render correctly.
     commands.spawn((
         ProfileStatusText,
         Text::new(""),
-        text_font,
+        TextFont {
+            font_size: 24.0,
+            ..default()
+        },
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
         TextLayout::new_with_justify(Justify::Right),
         Node {
