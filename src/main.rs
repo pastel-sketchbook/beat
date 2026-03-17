@@ -284,7 +284,19 @@ fn setup(
     asset_server: Res<AssetServer>,
     playlist: Res<audio::Playlist>,
 ) {
-    commands.spawn(Camera2d);
+    use bevy::core_pipeline::tonemapping::Tonemapping;
+    use bevy::post_process::bloom::Bloom;
+
+    commands.spawn((
+        Camera2d,
+        Camera::default(),
+        Tonemapping::TonyMcMapface,
+        // Moderate bloom settings for a natural glow on bright beat hits
+        Bloom {
+            intensity: 0.25,
+            ..default()
+        },
+    ));
 
     // Full-screen rectangle mesh (Bevy 2D coordinates).
     let mesh_handle = meshes.add(Rectangle::new(WINDOW_WIDTH, WINDOW_HEIGHT));
