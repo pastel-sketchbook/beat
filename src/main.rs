@@ -14,6 +14,7 @@
 //!   C           — toggle live audio capture (loopback device)
 //!   P           — cycle audio profile (Easy Listening / Rock / Classical / News / Jazz)
 //!   M           — cycle visual theme
+//!   A           — toggle autopilot (auto-drifting parameters)
 //!   N           — next track (playlist)
 //!   Q           — quit
 
@@ -137,6 +138,7 @@ pub struct MandalaConfig {
     pub trefoil: f32,
     pub animating: bool,
     pub theme: u32,
+    pub autopilot: bool,
 }
 
 impl Default for MandalaConfig {
@@ -147,6 +149,7 @@ impl Default for MandalaConfig {
             trefoil: DEFAULT_TREFOIL,
             animating: true,
             theme: 0,
+            autopilot: false,
         }
     }
 }
@@ -225,6 +228,7 @@ fn main() {
             trefoil: prefs.trefoil,
             animating: true,
             theme: prefs.theme,
+            autopilot: prefs.autopilot,
         })
         .insert_resource(BeatState {
             bpm: prefs.bpm,
@@ -256,6 +260,7 @@ fn main() {
                 audio::handle_next_track,
                 input::handle_input,
                 update_beat,
+                update_autopilot,
                 update_materials,
                 hud::update_param_hud,
                 hud::update_capture_status,
@@ -324,7 +329,7 @@ fn setup(
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
     info!("Place audio files in assets/music/");
     info!(
-        "Controls: Space=play  T=tap  Up/Down=BPM  L/R=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  M=theme  N=next  Q=quit"
+        "Controls: Space=play  T=tap  Up/Down=BPM  L/R=zoom  F/D=folds  G/H=trefoil  C=capture  P=profile  M=theme  A=autopilot  N=next  Q=quit"
     );
 
     // Parameter HUD — hidden by default, shown when any parameter changes.
@@ -508,6 +513,25 @@ fn update_beat(
     // Exponential decay from beat onset — sharp attack, smooth falloff.
     let decay_rate = 6.0;
     beat.intensity = (-phase * decay_rate).exp();
+}
+
+// --- Autopilot system --------------------------------------------------------
+
+fn update_autopilot(anim_time: Res<AnimationTime>, mut config: ResMut<MandalaConfig>) {
+    if !config.autopilot || !config.animating {
+        return;
+    }
+
+    let t = anim_time.elapsed;
+
+    // Smoothly drift folds between 6.0 and 24.0 via slow sine
+    config.folds = 15.0 + (t * 0.15).sin() * 9.0;
+
+    // Smoothly drift trefoil between 0.0 and 1.0 with a different phase
+    config.trefoil = (t * 0.08).cos() * 0.5 + 0.5;
+
+    // Gently breathe zoom in and out around base 1.0
+    config.zoom = 1.0 + (t * 0.05).sin() * 0.3;
 }
 
 // --- Per-frame material update -----------------------------------------------

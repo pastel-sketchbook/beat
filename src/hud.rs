@@ -80,10 +80,12 @@ pub fn update_profile_status(
     mut query: Query<&mut Text, With<ProfileStatusText>>,
 ) {
     for mut text in &mut query {
+        let ap = if config.autopilot { " [Auto]" } else { "" };
         **text = format!(
-            "[{}] [{}]",
+            "[{}] [{}]{}",
             profile.name(),
-            crate::facade::MandalaFacade::theme_name(config.theme)
+            crate::facade::MandalaFacade::theme_name(config.theme),
+            ap
         );
     }
 }

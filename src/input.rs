@@ -154,6 +154,15 @@ pub fn handle_input(
         dirty = true;
     }
 
+    // Autopilot — toggle with A key.
+    if keyboard.just_pressed(KeyCode::KeyA) {
+        config.autopilot = !config.autopilot;
+        hud.message = format!("Autopilot: {}", if config.autopilot { "ON" } else { "OFF" });
+        hud.visible_timer = HUD_DISPLAY_DURATION;
+        info!("Autopilot toggled: {}", config.autopilot);
+        dirty = true;
+    }
+
     // Playlist — next track with N key.
     if keyboard.just_pressed(KeyCode::KeyN) {
         next_track_writer.write(crate::audio::PlayNextTrack);
@@ -167,6 +176,7 @@ pub fn handle_input(
         prefs.bpm = beat.bpm;
         prefs.capture = live_capture.as_ref().is_some_and(|c| c.enabled);
         prefs.theme = config.theme;
+        prefs.autopilot = config.autopilot;
         prefs.save();
     }
 }

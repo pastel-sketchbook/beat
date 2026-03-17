@@ -17,6 +17,7 @@ pub struct Prefs {
     pub bpm: f32,
     pub capture: bool,
     pub theme: u32,
+    pub autopilot: bool,
 }
 
 impl Default for Prefs {
@@ -28,6 +29,7 @@ impl Default for Prefs {
             bpm: DEFAULT_BPM,
             capture: false,
             theme: 0,
+            autopilot: false,
         }
     }
 }
