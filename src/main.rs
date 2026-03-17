@@ -125,7 +125,7 @@ impl AudioProfile {
             Self::Default => 16.0,
             Self::Rock => 20.0,      // punchy — each hit is distinct
             Self::Classical => 12.0, // graceful — pulses linger to match flowing music
-            Self::News => 24.0,      // crispest — syllable onset, quick return to calm
+            Self::News => 18.0,      // crisp but not strobing — fast return without jitter
         }
     }
 }
@@ -168,6 +168,8 @@ pub struct BeatState {
     pub tap_times: Vec<f32>,
     /// Running average of audio energy for onset detection (EMA).
     pub avg_energy: f32,
+    /// Pre-smoothed live capture RMS (EMA) to filter noisy short callback buffers.
+    pub capture_smooth: f32,
 }
 
 impl Default for BeatState {
@@ -177,6 +179,7 @@ impl Default for BeatState {
             intensity: 0.0,
             tap_times: Vec::new(),
             avg_energy: 0.0,
+            capture_smooth: 0.0,
         }
     }
 }
@@ -382,16 +385,16 @@ fn setup(
 /// Compares instantaneous energy against a running average (EMA). Returns
 /// a value in 0.0–1.0 proportional to how much the energy exceeds the
 /// average — i.e. it reacts to *changes* in loudness, not absolute level.
+///
+/// Uses an epsilon-stabilised divisor instead of a hard gate so that the
+/// transition from silence to sound is smooth rather than discontinuous.
 fn onset_target(energy: f32, avg: &mut f32, delta: f32, avg_rate: f32, sensitivity: f32) -> f32 {
     let alpha = (avg_rate * delta).min(1.0);
     *avg = *avg * (1.0 - alpha) + energy * alpha;
 
-    if *avg > 0.01 {
-        ((energy / *avg) - 1.0).max(0.0) * sensitivity
-    } else {
-        energy
-    }
-    .clamp(0.0, 1.0)
+    // Epsilon prevents division by near-zero without a hard discontinuity.
+    let ratio = energy / (*avg + 0.001);
+    ((ratio - 1.0).max(0.0) * sensitivity).clamp(0.0, 1.0)
 }
 
 #[allow(clippy::too_many_arguments)] // Bevy system — parameters are injected by the ECS.
@@ -402,7 +405,7 @@ fn update_beat(
     mut beat: ResMut<BeatState>,
     profile: Res<AudioProfile>,
     envelope: Option<Res<EnergyEnvelope>>,
-    tracker: Res<PlaybackTracker>,
+    mut tracker: ResMut<PlaybackTracker>,
     live_capture: Option<Res<LiveAudioCapture>>,
 ) {
     if config.animating {
@@ -416,7 +419,12 @@ fn update_beat(
         && capture.enabled
     {
         let raw = f32::from_bits(capture.energy.load(Ordering::Relaxed));
-        let energy = (raw * profile.rms_gain()).clamp(0.0, 1.0);
+        // Pre-smooth the noisy per-buffer RMS (~64-128 samples) with a fast
+        // EMA before onset detection.  ~30 Hz cutoff keeps transients while
+        // filtering waveform-frequency jitter.
+        let smooth_alpha = (30.0 * delta).min(1.0);
+        beat.capture_smooth = beat.capture_smooth * (1.0 - smooth_alpha) + raw * smooth_alpha;
+        let energy = (beat.capture_smooth * profile.rms_gain()).clamp(0.0, 1.0);
         let target = onset_target(
             energy,
             &mut beat.avg_energy,
@@ -448,8 +456,19 @@ fn update_beat(
 
         // Look up the energy frame (wraps for looping audio).
         // Cast is safe: pos * fps is clamped non-negative; modulo keeps index in bounds.
-        let frame = (pos * env.fps).max(0.0) as usize % env.values.len().max(1);
-        let energy = (env.values[frame] / env.peak).clamp(0.0, 1.0);
+        let total_frames = env.values.len().max(1);
+        let frame = (pos * env.fps).max(0.0) as usize % total_frames;
+
+        // Detect loop wrap: when frame jumps backwards, re-anchor the
+        // playback tracker so drift doesn't accumulate across loops.
+        if frame < tracker.last_frame && tracker.playing {
+            let loop_duration = total_frames as f32 / env.fps;
+            tracker.accumulated = 0.0;
+            tracker.start_time = now - (pos % loop_duration);
+        }
+        tracker.last_frame = frame;
+
+        let energy = (env.values[frame] / env.peak * profile.rms_gain()).clamp(0.0, 1.0);
         let target = onset_target(
             energy,
             &mut beat.avg_energy,

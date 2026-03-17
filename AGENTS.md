@@ -70,15 +70,47 @@ task version:tag        # Create git tag v{version}
 Beat intensity drives the mandala visuals. Three modes are tried in order:
 
 1. **Live capture** — If a loopback input device is found (e.g. BlackHole on
-   macOS), real-time RMS energy is captured via `cpal` and drives beat
-   intensity directly. This reacts to any audio playing on the system.
+   macOS), real-time RMS energy is captured via `cpal`. Because OS audio
+   callbacks deliver very short buffers (~64–128 samples), the raw RMS is
+   pre-smoothed with a fast EMA (~30 Hz cutoff, stored in
+   `BeatState::capture_smooth`) before being fed to onset detection. This
+   filters waveform-frequency jitter while preserving transient attacks.
 2. **File energy** — If `assets/music/track.ogg` exists, it is decoded at
    startup and a per-frame RMS energy envelope is pre-computed (60 fps
-   windows, normalized by peak). During playback the envelope drives
-   `beat_intensity` with instant attack and exponential release smoothing.
+   windows, normalized by peak). The active audio profile's `rms_gain` is
+   applied so profile tuning affects file playback the same way it affects
+   live capture. A loop-wrap detector re-anchors the playback tracker
+   whenever the envelope frame jumps backwards, preventing drift from
+   accumulating across repeated loops.
 3. **BPM fallback** — If neither of the above is available, a BPM clock
    (tap-tempo or manual Up/Down) drives beat intensity via exponential
    decay from beat onset.
+
+### Onset detection
+
+Both live capture and file energy feed into `onset_target()`, an EMA-based
+onset detector. It compares instantaneous energy against a running average
+and returns a value proportional to how much energy *exceeds* the average —
+reacting to changes in loudness, not absolute level. An epsilon-stabilised
+divisor (`avg + 0.001`) replaces a hard threshold gate so the transition
+from silence to sound is smooth rather than discontinuous. Attack is
+instant (intensity jumps to the onset target); release is exponential decay
+at the profile's `beat_decay_rate`.
+
+### Audio profiles
+
+Four profiles (`AudioProfile`) tune the onset detector for different
+content types. Each profile controls four parameters:
+
+| Parameter          | Default | Rock | Classical | News | Rationale |
+|--------------------|---------|------|-----------|------|-----------|
+| `rms_gain`         | 3.0     | 3.0  | 2.5       | 4.0  | Maps typical RMS levels into 0–1; classical is quieter, news is sparse |
+| `energy_avg_rate`  | 3.0     | 2.0  | 1.5       | 5.0  | EMA speed — slow for sustained instruments, fast for speech gaps |
+| `onset_sensitivity`| 2.0     | 2.5  | 3.0       | 1.5  | Threshold multiplier — high for subtle attacks, low for speech |
+| `beat_decay_rate`  | 16.0    | 20.0 | 12.0      | 18.0 | Exponential falloff — punchy for drums, graceful for strings |
+
+Switching profiles preserves the current `avg_energy` so the EMA
+recalibrates naturally at the new rate without a false onset spike.
 
 Beat intensity modulates mandala parameters:
 - Zoom pulses outward on each beat

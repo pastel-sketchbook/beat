@@ -126,7 +126,9 @@ pub fn handle_input(
     // Audio profile — cycle with P key.
     if keyboard.just_pressed(KeyCode::KeyP) {
         *profile = profile.next();
-        beat.avg_energy = 0.0; // reset EMA so it recalibrates to new profile
+        // Keep avg_energy at its current value so the onset detector doesn't
+        // see a false spike from dividing by near-zero.  The EMA will
+        // recalibrate naturally at the new profile's rate.
         hud.message = format!("Profile: {}", profile.name());
         hud.visible_timer = HUD_DISPLAY_DURATION;
         info!("Audio profile: {}", profile.name());

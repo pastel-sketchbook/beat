@@ -40,6 +40,8 @@ pub struct PlaybackTracker {
     pub playing: bool,
     /// Whether audio has ever started (AudioSink detected).
     pub started: bool,
+    /// Last envelope frame index — used to detect loop wraps and re-sync.
+    pub last_frame: usize,
 }
 
 /// Real-time audio capture from a system loopback device (e.g. BlackHole).
