@@ -13,3 +13,56 @@ tasks:
     deps: [build]
     cmds:
       - cp target/release/$PGM_NAME ~/bin
+
+  version:sync:
+    desc: Propagate VERSION file into Cargo.toml and Cargo.lock
+    internal: true
+    cmds:
+      - |
+        next=$(cat VERSION | tr -d '[:space:]')
+        current=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+        sed -i "s/^version = \"${current}\"/version = \"${next}\"/" Cargo.toml
+        cargo update --workspace
+
+  version:patch:
+    desc: Bump patch version (0.1.0 -> 0.1.1)
+    cmds:
+      - |
+        IFS='.' read -r major minor patch < VERSION
+        patch=$((patch + 1))
+        echo "${major}.${minor}.${patch}" > VERSION
+      - task: version:sync
+      - echo "Bumped to $(cat VERSION)"
+
+  version:minor:
+    desc: Bump minor version (0.1.0 -> 0.2.0)
+    cmds:
+      - |
+        IFS='.' read -r major minor patch < VERSION
+        minor=$((minor + 1))
+        echo "${major}.${minor}.0" > VERSION
+      - task: version:sync
+      - echo "Bumped to $(cat VERSION)"
+
+  version:major:
+    desc: Bump major version (0.1.0 -> 1.0.0)
+    cmds:
+      - |
+        IFS='.' read -r major minor patch < VERSION
+        major=$((major + 1))
+        echo "${major}.0.0" > VERSION
+      - task: version:sync
+      - echo "Bumped to $(cat VERSION)"
+
+  version:tag:
+    desc: Create a git tag v{version} from VERSION file
+    cmds:
+      - |
+        ver=$(cat VERSION | tr -d '[:space:]')
+        tag="v${ver}"
+        if git rev-parse "$tag" >/dev/null 2>&1; then
+          echo "Tag ${tag} already exists"
+          exit 1
+        fi
+        git tag -a "$tag" -m "Release ${tag}"
+        echo "Created tag ${tag}"

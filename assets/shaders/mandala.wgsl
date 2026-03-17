@@ -22,7 +22,7 @@ struct MandalaParams {
     rotation: f32,         // Per-layer rotation (radians)
     layer_depth: f32,      // Normalised layer depth [0,1] for 3D lighting
     beat_intensity: f32,   // Beat pulse strength [0,1], peaks on beat onset
-    _pad2: f32,
+    trefoil: f32,          // Trefoil modulation strength [0,1]
     _pad3: f32,
 };
 
@@ -106,6 +106,28 @@ fn kaleidoscope(p: vec2<f32>, n: f32) -> vec2<f32> {
     return vec2(cos(angle), sin(angle)) * r;
 }
 
+// --- Trefoil modulation ----------------------------------------------------
+
+/// Apply trefoil (3-fold symmetric) modulation to UV coordinates.
+/// Distorts the radial distance by cos(3*theta), creating a clover-like
+/// warping that interacts with the kaleidoscope fold.
+/// Strength is pre-modulated by beat intensity on the CPU side so the
+/// trefoil appears on each beat and fades with the exponential release.
+fn trefoil_modulate(p: vec2<f32>, strength: f32) -> vec2<f32> {
+    if strength <= 0.0 {
+        return p;
+    }
+    let r = length(p);
+    let theta = atan2(p.y, p.x);
+
+    // 3-fold radial modulation with slow phase rotation
+    let phase = params.time * 0.3;
+    let modulation = 1.0 + strength * 0.3 * cos(3.0 * theta + phase);
+    let new_r = r * modulation;
+
+    return vec2(cos(theta), sin(theta)) * new_r;
+}
+
 // --- Julia set iteration ---------------------------------------------------
 
 /// Run Julia iteration z = z^2 + c and return a smooth escape count.
@@ -145,7 +167,8 @@ fn fractal_height(uv_in: vec2<f32>, c: vec2<f32>) -> f32 {
     let ca = cos(params.rotation);
     let sa = sin(params.rotation);
     let rotated = vec2(uv_in.x * ca - uv_in.y * sa, uv_in.x * sa + uv_in.y * ca);
-    let p = rotated / effective_zoom();
+    let p_zoomed = rotated / effective_zoom();
+    let p = trefoil_modulate(p_zoomed, params.trefoil);
     let folded = kaleidoscope(p, params.folds);
     let si = julia(folded, c);
     if si < 0.0 { return 0.0; }
@@ -182,7 +205,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let rotated = vec2(uv.x * ca - uv.y * sa, uv.x * sa + uv.y * ca);
 
     // Zoom with beat pulse (expands outward on beat)
-    let p = rotated / effective_zoom();
+    let p_zoomed = rotated / effective_zoom();
+
+    // Trefoil modulation — 3-fold symmetric distortion before kaleidoscope
+    let p = trefoil_modulate(p_zoomed, params.trefoil);
 
     // Kaleidoscopic fold
     let folded = kaleidoscope(p, params.folds);

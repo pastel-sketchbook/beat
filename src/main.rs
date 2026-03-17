@@ -10,6 +10,7 @@
 //!   Up / Down   — increase / decrease BPM (fallback mode)
 //!   Left / Right— zoom in / out
 //!   F / D       — increase / decrease fold symmetry
+//!   G / H       — increase / decrease trefoil modulation
 //!   Q           — quit
 
 use std::io::Cursor;
@@ -47,6 +48,10 @@ const ZOOM_SPEED: f32 = 0.02;
 const MIN_ZOOM: f32 = 0.2;
 const MAX_ZOOM: f32 = 5.0;
 
+const DEFAULT_TREFOIL: f32 = 0.0;
+const TREFOIL_STEP: f32 = 0.1;
+const MAX_TREFOIL: f32 = 1.0;
+
 /// Number of transparent layers stacked on screen.
 const NUM_LAYERS: usize = 8;
 
@@ -77,7 +82,7 @@ struct MandalaParams {
     rotation: f32,
     layer_depth: f32,
     beat_intensity: f32,
-    _pad2: f32,
+    trefoil: f32,
     _pad3: f32,
 }
 
@@ -105,6 +110,7 @@ impl Material2d for MandalaMaterial {
 struct MandalaConfig {
     folds: f32,
     zoom: f32,
+    trefoil: f32,
     animating: bool,
 }
 
@@ -113,6 +119,7 @@ impl Default for MandalaConfig {
         Self {
             folds: DEFAULT_FOLDS,
             zoom: DEFAULT_ZOOM,
+            trefoil: DEFAULT_TREFOIL,
             animating: true,
         }
     }
@@ -178,6 +185,111 @@ struct PlaybackTracker {
 struct LiveAudioCapture {
     /// Latest RMS energy from the audio callback (f32 bits stored as u32).
     energy: Arc<AtomicU32>,
+}
+
+// --- Facade ------------------------------------------------------------------
+
+/// Facade pattern: provides a unified, simplified interface for all mandala
+/// parameter management. Hides the complexity of individual subsystems
+/// (`MandalaConfig`, `BeatState`, `MandalaParams`) behind cohesive operations.
+///
+/// All parameter mutations and material updates flow through this facade,
+/// ensuring consistent bounds-checking, logging, and coupling.
+struct MandalaFacade;
+
+impl MandalaFacade {
+    // --- Config mutations ---
+
+    fn increase_folds(config: &mut MandalaConfig) {
+        config.folds = (config.folds + 1.0).min(MAX_FOLDS);
+    }
+
+    fn decrease_folds(config: &mut MandalaConfig) {
+        config.folds = (config.folds - 1.0).max(MIN_FOLDS);
+    }
+
+    fn zoom_in(config: &mut MandalaConfig) {
+        config.zoom = (config.zoom + ZOOM_SPEED).min(MAX_ZOOM);
+    }
+
+    fn zoom_out(config: &mut MandalaConfig) {
+        config.zoom = (config.zoom - ZOOM_SPEED).max(MIN_ZOOM);
+    }
+
+    fn increase_trefoil(config: &mut MandalaConfig) {
+        config.trefoil = (config.trefoil + TREFOIL_STEP).min(MAX_TREFOIL);
+    }
+
+    fn decrease_trefoil(config: &mut MandalaConfig) {
+        config.trefoil = (config.trefoil - TREFOIL_STEP).max(0.0);
+    }
+
+    /// Toggle animation and return the new state.
+    fn toggle_animation(config: &mut MandalaConfig) -> bool {
+        config.animating = !config.animating;
+        config.animating
+    }
+
+    // --- Beat mutations ---
+
+    fn increase_bpm(beat: &mut BeatState) {
+        beat.bpm = (beat.bpm + BPM_STEP).min(MAX_BPM);
+        info!("BPM: {:.0}", beat.bpm);
+    }
+
+    fn decrease_bpm(beat: &mut BeatState) {
+        beat.bpm = (beat.bpm - BPM_STEP).max(MIN_BPM);
+        info!("BPM: {:.0}", beat.bpm);
+    }
+
+    fn tap_tempo(beat: &mut BeatState, now: f32) {
+        beat.tap_times.push(now);
+
+        // Keep only the last 8 taps.
+        if beat.tap_times.len() > 8 {
+            beat.tap_times.remove(0);
+        }
+
+        if beat.tap_times.len() >= 2 {
+            let intervals: Vec<f32> = beat.tap_times.windows(2).map(|w| w[1] - w[0]).collect();
+            let avg = intervals.iter().sum::<f32>() / intervals.len() as f32;
+            if avg > 0.0 {
+                beat.bpm = (60.0 / avg).clamp(MIN_BPM, MAX_BPM);
+                info!("Tap tempo: {:.0} BPM", beat.bpm);
+            }
+        }
+    }
+
+    // --- Material update ---
+
+    /// Push all current parameters to a single layer's material.
+    /// Centralises the mapping from config/beat/presets to GPU uniforms.
+    fn apply_layer_params(
+        mat: &mut MandalaParams,
+        config: &MandalaConfig,
+        beat: &BeatState,
+        time: f32,
+        layer_index: usize,
+    ) {
+        let (c, hue_offset, alpha, rot_speed, zoom_offset) = (
+            LAYER_PRESETS[layer_index].0,
+            LAYER_PRESETS[layer_index].1,
+            LAYER_PRESETS[layer_index].2,
+            LAYER_PRESETS[layer_index].3,
+            LAYER_PRESETS[layer_index].4,
+        );
+
+        mat.c = c;
+        mat.folds = config.folds;
+        mat.time = time;
+        mat.hue_offset = hue_offset;
+        mat.alpha = alpha;
+        mat.zoom = config.zoom + zoom_offset;
+        mat.rotation = time * rot_speed * 0.3;
+        mat.layer_depth = layer_index as f32 / NUM_LAYERS.saturating_sub(1) as f32;
+        mat.beat_intensity = beat.intensity;
+        mat.trefoil = config.trefoil * beat.intensity;
+    }
 }
 
 // --- Main --------------------------------------------------------------------
@@ -249,7 +361,7 @@ fn setup(
                 rotation: 0.0,
                 layer_depth: i as f32 / NUM_LAYERS.saturating_sub(1) as f32,
                 beat_intensity: 0.0,
-                _pad2: 0.0,
+                trefoil: DEFAULT_TREFOIL,
                 _pad3: 0.0,
             },
         };
@@ -267,15 +379,17 @@ fn setup(
 
     commands.insert_resource(LayerHandles(handles));
 
-    // Load and play music if available.
-    // Bevy logs a warning if the file is missing but does not crash.
-    let audio_handle: Handle<AudioSource> = asset_server.load("music/track.ogg");
-    commands.spawn((AudioPlayer::new(audio_handle), PlaybackSettings::LOOP));
+    // Load and play music if the file exists.
+    // Guard with a filesystem check to avoid a spurious Bevy ERROR log.
+    if std::path::Path::new("assets/music/track.ogg").exists() {
+        let audio_handle: Handle<AudioSource> = asset_server.load("music/track.ogg");
+        commands.spawn((AudioPlayer::new(audio_handle), PlaybackSettings::LOOP));
+    }
 
     info!("Beat visualiser started — BPM: {DEFAULT_BPM}");
     info!("Place audio at assets/music/track.ogg");
     info!(
-        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  Q=quit"
+        "Controls: Space=play/pause  T=tap-tempo  Up/Down=BPM  Left/Right=zoom  F/D=folds  G/H=trefoil  Q=quit"
     );
 }
 
@@ -496,17 +610,15 @@ fn handle_input(
 ) {
     // Play / pause music and animation.
     if keyboard.just_pressed(KeyCode::Space) {
-        config.animating = !config.animating;
+        let animating = MandalaFacade::toggle_animation(&mut config);
         let now = time.elapsed_secs();
         for sink in &audio_sinks {
-            if sink.is_paused() {
+            if animating {
                 sink.play();
-                // Resume: record new start time.
                 tracker.start_time = now;
                 tracker.playing = true;
             } else {
                 sink.pause();
-                // Pause: accumulate elapsed time from this play segment.
                 tracker.accumulated += now - tracker.start_time;
                 tracker.playing = false;
             }
@@ -515,48 +627,39 @@ fn handle_input(
 
     // Tap tempo — tap T repeatedly to detect BPM.
     if keyboard.just_pressed(KeyCode::KeyT) {
-        let now = time.elapsed_secs();
-        beat.tap_times.push(now);
-
-        // Keep only the last 8 taps.
-        if beat.tap_times.len() > 8 {
-            beat.tap_times.remove(0);
-        }
-
-        if beat.tap_times.len() >= 2 {
-            let intervals: Vec<f32> = beat.tap_times.windows(2).map(|w| w[1] - w[0]).collect();
-            let avg = intervals.iter().sum::<f32>() / intervals.len() as f32;
-            if avg > 0.0 {
-                beat.bpm = (60.0 / avg).clamp(MIN_BPM, MAX_BPM);
-                info!("Tap tempo: {:.0} BPM", beat.bpm);
-            }
-        }
+        MandalaFacade::tap_tempo(&mut beat, time.elapsed_secs());
     }
 
     // Manual BPM adjustment.
     if keyboard.just_pressed(KeyCode::ArrowUp) {
-        beat.bpm = (beat.bpm + BPM_STEP).min(MAX_BPM);
-        info!("BPM: {:.0}", beat.bpm);
+        MandalaFacade::increase_bpm(&mut beat);
     }
     if keyboard.just_pressed(KeyCode::ArrowDown) {
-        beat.bpm = (beat.bpm - BPM_STEP).max(MIN_BPM);
-        info!("BPM: {:.0}", beat.bpm);
+        MandalaFacade::decrease_bpm(&mut beat);
     }
 
     // Zoom.
     if keyboard.pressed(KeyCode::ArrowRight) {
-        config.zoom = (config.zoom + ZOOM_SPEED).min(MAX_ZOOM);
+        MandalaFacade::zoom_in(&mut config);
     }
     if keyboard.pressed(KeyCode::ArrowLeft) {
-        config.zoom = (config.zoom - ZOOM_SPEED).max(MIN_ZOOM);
+        MandalaFacade::zoom_out(&mut config);
     }
 
     // Fold symmetry.
     if keyboard.just_pressed(KeyCode::KeyF) {
-        config.folds = (config.folds + 1.0).min(MAX_FOLDS);
+        MandalaFacade::increase_folds(&mut config);
     }
     if keyboard.just_pressed(KeyCode::KeyD) {
-        config.folds = (config.folds - 1.0).max(MIN_FOLDS);
+        MandalaFacade::decrease_folds(&mut config);
+    }
+
+    // Trefoil modulation.
+    if keyboard.just_pressed(KeyCode::KeyG) {
+        MandalaFacade::increase_trefoil(&mut config);
+    }
+    if keyboard.just_pressed(KeyCode::KeyH) {
+        MandalaFacade::decrease_trefoil(&mut config);
     }
 }
 
@@ -647,22 +750,6 @@ fn update_materials(
             continue;
         };
 
-        let (c, hue_offset, alpha, rot_speed, zoom_offset) = (
-            LAYER_PRESETS[i].0,
-            LAYER_PRESETS[i].1,
-            LAYER_PRESETS[i].2,
-            LAYER_PRESETS[i].3,
-            LAYER_PRESETS[i].4,
-        );
-
-        mat.params.c = c;
-        mat.params.folds = config.folds;
-        mat.params.time = t;
-        mat.params.hue_offset = hue_offset;
-        mat.params.alpha = alpha;
-        mat.params.zoom = config.zoom + zoom_offset;
-        mat.params.rotation = t * rot_speed * 0.3;
-        mat.params.layer_depth = i as f32 / NUM_LAYERS.saturating_sub(1) as f32;
-        mat.params.beat_intensity = beat.intensity;
+        MandalaFacade::apply_layer_params(&mut mat.params, &config, &beat, t, i);
     }
 }

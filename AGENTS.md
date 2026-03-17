@@ -17,6 +17,7 @@ src/main.rs                 # Main binary: audio playback + mandala visualiser
 src/lib.rs                  # Shared helpers: window, constants, quit system
 assets/shaders/mandala.wgsl # WGSL fragment shader (Julia + kaleidoscope + beat)
 assets/music/               # Place audio files here (ogg, mp3, wav, flac)
+VERSION                     # Single source of truth for semver version
 ```
 
 ## Usage
@@ -40,6 +41,7 @@ cargo run --release --features window-offset,transparent
 | Up / Down    | Increase / decrease BPM       |
 | Left / Right | Zoom in / out                 |
 | F / D        | Increase / decrease folds     |
+| G / H        | Increase / decrease trefoil   |
 | Q            | Quit                          |
 
 ## Commands
@@ -48,6 +50,10 @@ cargo run --release --features window-offset,transparent
 cargo build --release
 task build              # Format + build release with features
 task run                # Run the visualiser
+task version:patch      # Bump patch (0.1.0 -> 0.1.1)
+task version:minor      # Bump minor (0.1.0 -> 0.2.0)
+task version:major      # Bump major (0.1.0 -> 1.0.0)
+task version:tag        # Create git tag v{version}
 ```
 
 ## Feature Flags
@@ -77,8 +83,26 @@ Beat intensity modulates mandala parameters:
 - Colors shift and brighten
 - Rotation speed kicks briefly
 - Julia parameter orbit widens
+- Trefoil lobes swell on beat (when trefoil > 0)
 
 Eight transparent fractal layers composite for depth.
+
+### Trefoil modulation
+
+Trefoil adds a 3-fold symmetric (`cos(3*theta)`) radial distortion before
+the kaleidoscope fold, warping the UV space into a clover-like shape. The
+strength is adjustable from 0.0 (off) to 1.0 via G/H keys in steps of 0.1.
+When trefoil > 0, the effective strength is `trefoil * beat_intensity` so
+the clover shape kicks in on each detected beat and fades with the
+exponential release -- no manual timing required. A slow phase rotation
+keeps the pattern evolving between pulses.
+
+### Facade pattern
+
+All parameter mutations (folds, zoom, trefoil, BPM, tap-tempo, animation
+toggle) and per-layer material updates flow through `MandalaFacade`. This
+provides a single, simplified interface that encapsulates bounds-checking,
+logging, and the mapping from config/beat/presets to GPU uniforms.
 
 ### Live capture setup (macOS)
 
